@@ -10,6 +10,7 @@ import ca.gibert.podcastplayer.data.db.PodcastEntity
 import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
 import ca.gibert.podcastplayer.data.db.PodcastWithCounts
 import ca.gibert.podcastplayer.data.feed.FeedFetcher
+import ca.gibert.podcastplayer.data.feed.FeedUrls
 import ca.gibert.podcastplayer.data.feed.FetchResult
 import ca.gibert.podcastplayer.data.feed.Opml
 import ca.gibert.podcastplayer.data.feed.OpmlEntry
@@ -20,6 +21,7 @@ import ca.gibert.podcastplayer.download.Downloads
 import ca.gibert.podcastplayer.notifications.NewEpisodeNotice
 import ca.gibert.podcastplayer.notifications.Notifier
 import io.sentry.Sentry
+import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -31,9 +33,16 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
+import java.net.URI
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 data class RefreshSummary(val refreshed: Int, val failed: Int, val newEpisodes: Int)
+
+data class OpmlImportFailure(val entry: OpmlEntry, val reason: String)
+
+/** [skipped] are raw xmlUrl values that weren't usable feed URLs and so were never attempted. */
+data class OpmlImportResult(val imported: Int, val failed: List<OpmlImportFailure>, val skipped: List<String>)
 
 class PodcastRepository(
     private val db: AppDatabase,
@@ -238,23 +247,54 @@ class PodcastRepository(
 
     // ---- OPML ----
 
-    /** Imports an OPML file, subscribing to each feed. Reports (done, total). */
-    suspend fun importOpml(input: InputStream, onProgress: (Int, Int) -> Unit = { _, _ -> }): Pair<Int, Int> {
-        val entries = Opml.parse(input, newXmlParser())
-        var ok = 0
-        var failed = 0
-        entries.forEachIndexed { i, entry ->
-            try {
-                subscribe(entry.feedUrl, entry.title)
-                ok++
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                failed++
-            }
-            onProgress(i + 1, entries.size)
+    /**
+     * Imports an OPML file, subscribing to each feed (a few at a time). Reports (done, total).
+     * Per-feed failures don't abort the import; they're reported to Sentry and returned.
+     */
+    suspend fun importOpml(input: InputStream, onProgress: (Int, Int) -> Unit = { _, _ -> }): OpmlImportResult {
+        val doc = Opml.parse(input, newXmlParser())
+        val entries = doc.entries
+        val total = entries.size
+        val done = AtomicInteger(0)
+        val gate = Semaphore(IMPORT_CONCURRENCY)
+        onProgress(0, total)
+        val failures = coroutineScope {
+            entries.map { entry ->
+                async {
+                    gate.withPermit {
+                        try {
+                            subscribe(entry.feedUrl, entry.title)
+                            null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            reportImportFailure(entry, e)
+                            OpmlImportFailure(entry, e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            onProgress(done.incrementAndGet(), total)
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
         }
-        return ok to failed
+        if (doc.skipped.isNotEmpty()) {
+            Sentry.captureMessage("OPML import skipped ${doc.skipped.size} unsupported feed URL(s)") { scope ->
+                scope.level = SentryLevel.WARNING
+                scope.setTag("feature", "opml_import")
+                val schemes = doc.skipped.map { it.substringBefore(':', "none").lowercase() }.distinct()
+                scope.setTag("skipped_schemes", schemes.joinToString())
+            }
+        }
+        return OpmlImportResult(imported = total - failures.size, failed = failures, skipped = doc.skipped)
+    }
+
+    /** Sends a per-feed import failure to Sentry. Only the host is attached, not the full feed URL. */
+    private fun reportImportFailure(entry: OpmlEntry, e: Exception) {
+        Sentry.captureException(e) { scope ->
+            scope.level = SentryLevel.WARNING
+            scope.setTag("feature", "opml_import")
+            runCatching { URI(entry.feedUrl).host }.getOrNull()?.let { scope.setTag("feed_host", it) }
+        }
     }
 
     suspend fun exportOpml(): String =
@@ -302,13 +342,12 @@ class PodcastRepository(
     companion object {
         private const val DAY_MS = 24L * 60 * 60 * 1000
 
-        fun normalizeUrl(raw: String): String {
-            val s = raw.trim()
-            return when {
-                s.startsWith("feed://", ignoreCase = true) -> "https://" + s.substring(7)
-                s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true) -> s
-                else -> "https://$s"
-            }
-        }
+        private const val IMPORT_CONCURRENCY = 4
+
+        /**
+         * Normalises a user- or file-supplied feed URL (see [FeedUrls.normalize]). Unusable input is
+         * returned trimmed, so fetching it fails with a normal error instead of throwing here.
+         */
+        fun normalizeUrl(raw: String): String = FeedUrls.normalize(raw) ?: raw.trim()
     }
 }

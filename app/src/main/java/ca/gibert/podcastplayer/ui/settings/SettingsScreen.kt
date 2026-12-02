@@ -2,9 +2,12 @@ package ca.gibert.podcastplayer.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -13,7 +16,10 @@ import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.BuildConfig
+import ca.gibert.podcastplayer.data.repo.OpmlImportResult
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.AutoDelete
 import ca.gibert.podcastplayer.data.settings.LibraryGridSize
@@ -58,6 +65,7 @@ fun SettingsScreen(
     var perf by remember { mutableStateOf(c.privacy.performanceMonitoring) }
     var importing by remember { mutableStateOf<String?>(null) }
     var showLicences by remember { mutableStateOf(false) }
+    var importProblems by remember { mutableStateOf<OpmlImportResult?>(null) }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         scope.launch { c.settings.update(transform) }
@@ -80,9 +88,22 @@ fun SettingsScreen(
                 if (r == null) {
                     snackbar.showSnackbar("Couldn't open that file")
                 } else {
-                    snackbar.showSnackbar(
-                        "Imported ${r.first} podcasts" + if (r.second > 0) " (${r.second} failed)" else "",
-                    )
+                    val problems = r.failed.size + r.skipped.size
+                    val message = buildString {
+                        append("Imported ${r.imported} podcasts")
+                        if (r.failed.isNotEmpty()) append(", ${r.failed.size} failed")
+                        if (r.skipped.isNotEmpty()) append(", ${r.skipped.size} skipped")
+                    }
+                    if (problems == 0) {
+                        snackbar.showSnackbar(message)
+                    } else {
+                        val action = snackbar.showSnackbar(
+                            message,
+                            actionLabel = "Details",
+                            duration = SnackbarDuration.Long,
+                        )
+                        if (action == SnackbarResult.ActionPerformed) importProblems = r
+                    }
                 }
             }.onFailure { snackbar.showSnackbar("Import failed: ${it.message}") }
         }
@@ -234,6 +255,37 @@ fun SettingsScreen(
             ClickRow("Podcast Player", subtitle = "Version ${BuildConfig.VERSION_NAME}") {}
             ClickRow("Open-source licences") { showLicences = true }
         }
+    }
+
+    importProblems?.let { r ->
+        AlertDialog(
+            onDismissRequest = { importProblems = null },
+            title = { Text("Import problems") },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (r.failed.isNotEmpty()) {
+                        item { Text("Couldn't subscribe", style = MaterialTheme.typography.titleSmall) }
+                        items(r.failed) { f ->
+                            Column {
+                                Text(f.entry.title ?: f.entry.feedUrl, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${f.entry.feedUrl}\n${f.reason}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (r.skipped.isNotEmpty()) {
+                        item { Text("Skipped (not a feed URL)", style = MaterialTheme.typography.titleSmall) }
+                        items(r.skipped) { url ->
+                            Text(url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { importProblems = null }) { Text("OK") } },
+        )
     }
 
     if (showLicences) {
