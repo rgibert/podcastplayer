@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.data.db.PodcastWithCounts
+import ca.gibert.podcastplayer.data.repo.Library
+import ca.gibert.podcastplayer.data.repo.LibraryItem
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.LibraryGridSize
 import ca.gibert.podcastplayer.data.settings.LibrarySort
@@ -56,27 +59,28 @@ import kotlinx.coroutines.launch
 fun PodcastsScreen(
     snackbar: SnackbarHostState,
     onOpenPodcast: (Long) -> Unit,
+    onOpenFolder: (Long) -> Unit,
+    onNewFolder: () -> Unit,
     onDiscover: () -> Unit,
 ) {
     val c = LocalContainer.current
     val scope = rememberCoroutineScope()
     val library by c.podcasts.library.collectAsStateWithLifecycle(null)
+    val folders by c.folders.all.collectAsStateWithLifecycle(null)
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     var refreshing by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
 
-    val sorted = remember(library, settings.librarySort) {
-        val list = library.orEmpty()
-        when (settings.librarySort) {
-            LibrarySort.NAME -> list.sortedBy { it.podcast.title.lowercase().removePrefix("the ") }
-            LibrarySort.DATE_ADDED -> list.sortedByDescending { it.podcast.subscribedAt }
-            LibrarySort.LATEST_EPISODE -> list.sortedByDescending { it.podcast.latestEpisodeAt ?: 0L }
-        }
+    val tiles = remember(library, folders, settings.librarySort) {
+        Library.build(library.orEmpty(), folders.orEmpty(), settings.librarySort)
     }
 
     ScreenScaffold(
         title = "Podcasts",
         actions = {
+            IconButton(onClick = onNewFolder) {
+                Icon(Icons.Outlined.CreateNewFolder, contentDescription = "New folder")
+            }
             Box {
                 IconButton(onClick = { sortMenu = true }) {
                     Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort and grid size")
@@ -137,8 +141,8 @@ fun PodcastsScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             when {
-                library == null -> Unit
-                sorted.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                library == null || folders == null -> Unit
+                tiles.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
                     EmptyState(
                         title = "No podcasts yet",
                         message = "Find shows in Discover, add a feed URL, or import an OPML file from Profile.",
@@ -153,8 +157,16 @@ fun PodcastsScreen(
                     verticalArrangement = Arrangement.spacedBy(settings.libraryGridSize.spacing),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(sorted, key = { it.podcast.id }) { p ->
-                        PodcastTile(p, settings.libraryGridSize, onClick = { onOpenPodcast(p.podcast.id) })
+                    items(tiles, key = { it.key }) { item ->
+                        when (item) {
+                            is LibraryItem.Show -> PodcastTile(
+                                item.podcast,
+                                settings.libraryGridSize,
+                                onClick = { onOpenPodcast(item.podcast.podcast.id) },
+                            )
+                            is LibraryItem.Folder ->
+                                FolderTile(item, settings.libraryGridSize, onClick = { onOpenFolder(item.folder.id) })
+                        }
                     }
                 }
             }
@@ -163,7 +175,7 @@ fun PodcastsScreen(
 }
 
 @Composable
-private fun PodcastTile(p: PodcastWithCounts, size: LibraryGridSize, onClick: () -> Unit) {
+internal fun PodcastTile(p: PodcastWithCounts, size: LibraryGridSize, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -193,14 +205,14 @@ private fun BoxWithArtwork(p: PodcastWithCounts) {
 }
 
 /** Minimum tile width; the grid fits as many columns as this allows. */
-private val LibraryGridSize.minTile: Dp
+internal val LibraryGridSize.minTile: Dp
     get() = when (this) {
         LibraryGridSize.SMALL -> 72.dp
         LibraryGridSize.MEDIUM -> 104.dp
         LibraryGridSize.LARGE -> 150.dp
     }
 
-private val LibraryGridSize.spacing: Dp
+internal val LibraryGridSize.spacing: Dp
     get() = when (this) {
         LibraryGridSize.SMALL -> 6.dp
         LibraryGridSize.MEDIUM -> 10.dp

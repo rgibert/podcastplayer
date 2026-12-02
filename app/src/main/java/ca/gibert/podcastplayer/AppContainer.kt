@@ -6,6 +6,7 @@ import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.feed.FeedFetcher
 import ca.gibert.podcastplayer.data.feed.RssParser
 import ca.gibert.podcastplayer.data.remote.PodcastIndexApi
+import ca.gibert.podcastplayer.data.repo.FolderRepository
 import ca.gibert.podcastplayer.data.repo.PodcastRepository
 import ca.gibert.podcastplayer.data.repo.QueueRepository
 import ca.gibert.podcastplayer.data.settings.PrivacyPrefs
@@ -92,6 +93,8 @@ class AppContainer(context: Context) {
         settings = settings,
         newXmlParser = newXmlParser,
     )
+
+    val folders = FolderRepository(db)
 
     val mediaItems = MediaItemFactory(db)
     val sleepTimer = SleepTimer(appContext, settings)

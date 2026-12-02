@@ -7,7 +7,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md).
 ## Features (v1)
 
 - **Discover:** Podcast Index search and trending, adding a feed by URL, and a preview before subscribing.
-- **Library:** podcast grid with unplayed badges and three sort orders, plus New Releases (last 14 days), In Progress and Downloads views.
+- **Library:** podcast grid with unplayed badges and three sort orders, colour-coded folders to group shows, plus New Releases (last 14 days), In Progress and Downloads views.
 - **Playback:** Media3 background playback with lock-screen, notification, headset and Bluetooth controls. Next/previous buttons act as skip forward/back.
 - **Effects:**
   - variable speed (0.5–3x)
