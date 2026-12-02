@@ -41,9 +41,11 @@ Build-time values are all optional. For each one, the precedence is `-P` Gradle 
 | Podcast Index key | `podcastIndexKey` | `PODCAST_INDEX_KEY` | `podcastindex.key` |
 | Podcast Index secret | `podcastIndexSecret` | `PODCAST_INDEX_SECRET` | `podcastindex.secret` |
 | Sentry DSN | `sentryDsn` | `SENTRY_DSN` | `sentry.dsn` |
+| Sentry auth token (mapping upload) | — | `SENTRY_AUTH_TOKEN` | `sentry.authToken` |
 
 - Without Podcast Index credentials, search is disabled, but adding feeds by URL still works. Free keys are available at https://api.podcastindex.org.
 - Without a DSN, Sentry is off.
+- With a Sentry auth token, release builds upload their ProGuard/R8 mapping to the `gibert/podcastplayer` Sentry project so crash stack traces are readable. Without a token, the upload is skipped.
 
 ### CI and releases
 
@@ -51,7 +53,7 @@ Build-time values are all optional. For each one, the precedence is `-P` Gradle 
 
 Repository secrets:
 
-- `PODCAST_INDEX_KEY`, `PODCAST_INDEX_SECRET`, `SENTRY_DSN`
+- `PODCAST_INDEX_KEY`, `PODCAST_INDEX_SECRET`, `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`
 - `PODCAST_KEYSTORE_BASE64`, `PODCAST_KEYSTORE_PASSWORD`, `PODCAST_KEY_ALIAS`, `PODCAST_KEY_PASSWORD` (release signing; without them the release APK is unsigned)
 
 ## Architecture
