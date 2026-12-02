@@ -58,6 +58,8 @@ import ca.gibert.podcastplayer.ui.player.FullPlayer
 import ca.gibert.podcastplayer.ui.player.MiniPlayer
 import ca.gibert.podcastplayer.ui.player.UpNextList
 import ca.gibert.podcastplayer.ui.podcast.PodcastDetailScreen
+import ca.gibert.podcastplayer.ui.podcasts.FolderEditScreen
+import ca.gibert.podcastplayer.ui.podcasts.FolderScreen
 import ca.gibert.podcastplayer.ui.podcasts.PodcastsScreen
 import ca.gibert.podcastplayer.ui.settings.SettingsScreen
 import io.sentry.compose.withSentryObservableEffect
@@ -74,9 +76,13 @@ private object Routes {
     const val UP_NEXT = "upnext"
     const val IN_PROGRESS = "inprogress"
     const val DOWNLOADS = "downloads"
+    const val FOLDER = "folder/{id}"
+    const val FOLDER_EDIT = "folderedit?id={id}&podcast={podcast}"
 
     fun podcast(id: Long) = "podcast/$id"
     fun episode(id: Long) = "episode/$id"
+    fun folder(id: Long) = "folder/$id"
+    fun folderEdit(id: Long? = null, podcast: Long? = null) = "folderedit?id=${id ?: -1}&podcast=${podcast ?: -1}"
     fun preview(url: String, title: String?) =
         "preview?url=${Uri.encode(url)}&title=${Uri.encode(title.orEmpty())}"
 }
@@ -135,7 +141,43 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                     PodcastsScreen(
                         snackbar = snackbar,
                         onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                        onOpenFolder = { nav.navigate(Routes.folder(it)) },
+                        onNewFolder = { nav.navigate(Routes.folderEdit()) },
                         onDiscover = { nav.navigateToTab(Routes.DISCOVER) },
+                    )
+                }
+                composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    val id = entry.arguments?.getLong("id") ?: 0L
+                    FolderScreen(
+                        folderId = id,
+                        onBack = { nav.popBackStack() },
+                        onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                        onEdit = { nav.navigate(Routes.folderEdit(id = id)) },
+                    )
+                }
+                composable(
+                    Routes.FOLDER_EDIT,
+                    arguments = listOf(
+                        navArgument("id") { type = NavType.LongType; defaultValue = -1L },
+                        navArgument("podcast") { type = NavType.LongType; defaultValue = -1L },
+                    ),
+                ) { entry ->
+                    val id = entry.arguments?.getLong("id")?.takeIf { it >= 0 }
+                    val podcast = entry.arguments?.getLong("podcast")?.takeIf { it >= 0 }
+                    FolderEditScreen(
+                        folderId = id,
+                        preselectPodcastId = podcast,
+                        onBack = { nav.popBackStack() },
+                        onSaved = { savedId ->
+                            if (id == null && podcast == null) {
+                                // A new folder from the library: show it.
+                                nav.navigate(Routes.folder(savedId)) {
+                                    popUpTo(Routes.FOLDER_EDIT) { inclusive = true }
+                                }
+                            } else {
+                                nav.popBackStack()
+                            }
+                        },
                     )
                 }
                 composable(Routes.NEW) {
@@ -158,6 +200,7 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                         snackbar = snackbar,
                         onBack = { nav.popBackStack() },
                         onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                        onNewFolder = { nav.navigate(Routes.folderEdit(podcast = it)) },
                     )
                 }
                 composable(Routes.EPISODE, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->

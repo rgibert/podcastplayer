@@ -62,6 +62,7 @@ import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.common.rememberArtworkColor
 import ca.gibert.podcastplayer.ui.player.EffectsEditor
+import ca.gibert.podcastplayer.ui.podcasts.MoveToFolderDialog
 import ca.gibert.podcastplayer.ui.settings.ChoiceRow
 import ca.gibert.podcastplayer.ui.settings.SectionTitle
 import ca.gibert.podcastplayer.ui.settings.SwitchRow
@@ -74,6 +75,7 @@ fun PodcastDetailScreen(
     snackbar: SnackbarHostState,
     onBack: () -> Unit,
     onOpenEpisode: (Long) -> Unit,
+    onNewFolder: (podcastId: Long) -> Unit,
 ) {
     val c = LocalContainer.current
     val scope = rememberCoroutineScope()
@@ -86,6 +88,7 @@ fun PodcastDetailScreen(
     var showSettings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
+    var showFolders by remember { mutableStateOf(false) }
     // Persisted per podcast so the choice survives leaving the screen.
     val showArchived = settings.showArchived
     fun setShowArchived(show: Boolean) {
@@ -132,6 +135,13 @@ fun PodcastDetailScreen(
                             },
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text("Move to folder…") },
+                        onClick = {
+                            menu = false
+                            showFolders = true
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text("Unsubscribe") },
                         onClick = {
@@ -186,6 +196,17 @@ fun PodcastDetailScreen(
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
             PodcastSettingsSheet(settings) { updated -> scope.launch { c.podcasts.updateSettings(updated) } }
         }
+    }
+
+    if (showFolders) {
+        MoveToFolderDialog(
+            podcastId = podcastId,
+            onDismiss = { showFolders = false },
+            onNewFolder = {
+                showFolders = false
+                onNewFolder(podcastId)
+            },
+        )
     }
 
     if (confirmUnsubscribe) {

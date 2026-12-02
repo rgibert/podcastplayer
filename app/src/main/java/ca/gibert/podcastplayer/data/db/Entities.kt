@@ -150,8 +150,46 @@ data class EpisodeWithPodcast(
     val isDownloaded: Boolean get() = download.let { it != null && it.status == DownloadStatus.DONE && it.localPath != null }
 }
 
-/** Podcast with its unplayed count, for the library grid. */
+/** Podcast with its unplayed count and folder, for the library grid. */
 data class PodcastWithCounts(
     @Embedded val podcast: PodcastEntity,
     val unplayedCount: Int,
+    val folderId: Long? = null,
+)
+
+/** A user-made group of podcasts in the library (Pocket Casts' "folders"). */
+@Entity(tableName = "folders")
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Index into the UI's folder colour palette. */
+    val color: Int = 0,
+    val createdAt: Long,
+)
+
+/**
+ * Folder membership. A podcast is in at most one folder, so podcastId is the key.
+ * Deleting a folder or unsubscribing removes the row; the podcast itself is untouched.
+ */
+@Entity(
+    tableName = "podcast_folders",
+    foreignKeys = [
+        ForeignKey(
+            entity = PodcastEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["podcastId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = FolderEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["folderId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["folderId"])],
+)
+data class PodcastFolderEntity(
+    @PrimaryKey val podcastId: Long,
+    val folderId: Long,
 )

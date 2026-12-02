@@ -17,8 +17,10 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         EpisodeEntity::class,
         DownloadEntity::class,
         QueueItemEntity::class,
+        FolderEntity::class,
+        PodcastFolderEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +28,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun episodeDao(): EpisodeDao
     abstract fun downloadDao(): DownloadDao
     abstract fun queueDao(): QueueDao
+    abstract fun folderDao(): FolderDao
 
     companion object {
         /** v2: per-podcast "show archived episodes" toggle. */
@@ -35,9 +38,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v3: folders for grouping podcasts in the library. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folders` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `color` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `podcast_folders` (" +
+                        "`podcastId` INTEGER NOT NULL, `folderId` INTEGER NOT NULL, PRIMARY KEY(`podcastId`), " +
+                        "FOREIGN KEY(`podcastId`) REFERENCES `podcasts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`folderId`) REFERENCES `folders`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_podcast_folders_folderId` ON `podcast_folders` (`folderId`)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(

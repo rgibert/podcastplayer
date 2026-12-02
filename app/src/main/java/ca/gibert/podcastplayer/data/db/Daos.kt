@@ -16,8 +16,9 @@ interface PodcastDao {
         SELECT p.*, (
             SELECT COUNT(*) FROM episodes e
             WHERE e.podcastId = p.id AND e.playedState != 'PLAYED' AND e.archived = 0
-        ) AS unplayedCount
+        ) AS unplayedCount, pf.folderId AS folderId
         FROM podcasts p
+        LEFT JOIN podcast_folders pf ON pf.podcastId = p.id
         """,
     )
     fun observeAllWithCounts(): Flow<List<PodcastWithCounts>>
@@ -215,4 +216,38 @@ interface QueueDao {
 
     @Query("DELETE FROM queue")
     suspend fun clear()
+}
+
+@Dao
+interface FolderDao {
+    @Query("SELECT * FROM folders ORDER BY name COLLATE NOCASE")
+    fun observeAll(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders WHERE id = :id")
+    fun observe(id: Long): Flow<FolderEntity?>
+
+    @Query("SELECT * FROM folders WHERE id = :id")
+    suspend fun get(id: Long): FolderEntity?
+
+    @Insert
+    suspend fun insert(folder: FolderEntity): Long
+
+    @Update
+    suspend fun update(folder: FolderEntity)
+
+    @Query("DELETE FROM folders WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT folderId FROM podcast_folders WHERE podcastId = :podcastId")
+    fun observeFolderIdFor(podcastId: Long): Flow<Long?>
+
+    @Query("SELECT podcastId FROM podcast_folders WHERE folderId = :folderId")
+    suspend fun podcastIdsIn(folderId: Long): List<Long>
+
+    /** Upsert, so adding a podcast that is already in another folder moves it. */
+    @Upsert
+    suspend fun setMemberships(rows: List<PodcastFolderEntity>)
+
+    @Query("DELETE FROM podcast_folders WHERE podcastId IN (:podcastIds)")
+    suspend fun removeMemberships(podcastIds: List<Long>)
 }

@@ -52,6 +52,10 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 - **FR-12** Episode detail: show notes rendered as HTML, links clickable, `hh:mm:ss` timestamps seek the player.
 - **FR-13** "New Releases" view: unplayed, unarchived episodes from the last 14 days across all shows.
 - **FR-14** "In Progress" and "Downloads" views.
+- **FR-14a** Folders group podcasts in the Podcasts grid. A folder has a name and one of 10 colours, and each podcast is in at most one folder. Folder tiles show a 2×2 mosaic of the first shows inside, the name, and the summed unplayed count. Shows in a folder appear only inside it.
+- **FR-14b** Folders sort alongside shows with the library's sort order: by name, by when the folder was created, or by the newest episode of any show inside. Shows inside a folder use the same order.
+- **FR-14c** Create a folder from the Podcasts tab (name, colour, pick shows). A folder's page lists its shows and offers edit (rename, recolour, add/remove shows) and delete with confirmation. Deleting a folder keeps its shows subscribed and returns them to the top level. Empty folders are kept.
+- **FR-14d** "Move to folder…" in the podcast page's overflow menu: choose a folder, "No folder", or create a new folder with the show already ticked.
 
 ### 3.3 Playback
 - **FR-15** Background playback via MediaSessionService, with notification and lock-screen controls.
@@ -135,6 +139,10 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 
 **QueueItem**: episodeId (PK/FK), position (double, so inserts never renumber)
 
+**Folder** (DB v3): id, name, color (palette index), createdAt
+
+**PodcastFolder** (DB v3): podcastId (PK/FK → podcasts, cascade), folderId (FK → folders, cascade, indexed)
+
 Unique index on (podcastId, guid). Global settings live in DataStore. Sentry toggles live in SharedPreferences, because they are read synchronously at startup.
 
 ## 7. Navigation
@@ -158,7 +166,7 @@ Persistent mini-player above the bottom nav. The full player slides up over ever
 
 ## 10. Out of scope for v1 (deferred)
 
-Filters/smart playlists · chapters & transcripts · Android Auto · home-screen widget · Wear OS · listening stats · bookmarks · cloud sync/backup · Chromecast · video podcasts · folders · year-in-review · tablet layout · SD-card storage
+Filters/smart playlists · chapters & transcripts · Android Auto · home-screen widget · Wear OS · listening stats · bookmarks · cloud sync/backup · Chromecast · video podcasts · year-in-review · tablet layout · SD-card storage
 
 ## 11. Status
 
