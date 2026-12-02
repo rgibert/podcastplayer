@@ -20,6 +20,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,10 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.data.db.PodcastWithCounts
 import ca.gibert.podcastplayer.data.settings.AppSettings
+import ca.gibert.podcastplayer.data.settings.LibraryGridSize
 import ca.gibert.podcastplayer.data.settings.LibrarySort
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EmptyState
@@ -76,7 +79,7 @@ fun PodcastsScreen(
         actions = {
             Box {
                 IconButton(onClick = { sortMenu = true }) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort and grid size")
                 }
                 DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                     listOf(
@@ -92,6 +95,25 @@ fun PodcastsScreen(
                             onClick = {
                                 sortMenu = false
                                 scope.launch { c.settings.update { it.copy(librarySort = sort) } }
+                            },
+                        )
+                    }
+                    HorizontalDivider()
+                    Text(
+                        "Grid size",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                    LibraryGridSize.entries.forEach { size ->
+                        DropdownMenuItem(
+                            text = { Text(size.label) },
+                            trailingIcon = {
+                                if (settings.libraryGridSize == size) Icon(Icons.Filled.Check, contentDescription = "Selected")
+                            },
+                            onClick = {
+                                sortMenu = false
+                                scope.launch { c.settings.update { it.copy(libraryGridSize = size) } }
                             },
                         )
                     }
@@ -125,14 +147,14 @@ fun PodcastsScreen(
                     }
                 }
                 else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(104.dp),
-                    contentPadding = PaddingValues(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    columns = GridCells.Adaptive(settings.libraryGridSize.minTile),
+                    contentPadding = PaddingValues(settings.libraryGridSize.spacing + 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(settings.libraryGridSize.spacing),
+                    verticalArrangement = Arrangement.spacedBy(settings.libraryGridSize.spacing),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(sorted, key = { it.podcast.id }) { p ->
-                        PodcastTile(p, onClick = { onOpenPodcast(p.podcast.id) })
+                        PodcastTile(p, settings.libraryGridSize, onClick = { onOpenPodcast(p.podcast.id) })
                     }
                 }
             }
@@ -141,7 +163,7 @@ fun PodcastsScreen(
 }
 
 @Composable
-private fun PodcastTile(p: PodcastWithCounts, onClick: () -> Unit) {
+private fun PodcastTile(p: PodcastWithCounts, size: LibraryGridSize, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -155,7 +177,7 @@ private fun PodcastTile(p: PodcastWithCounts, onClick: () -> Unit) {
         if (p.unplayedCount > 0) {
             Badge(
                 containerColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(if (size == LibraryGridSize.SMALL) 2.dp else 4.dp),
             ) {
                 Text(if (p.unplayedCount > 99) "99+" else p.unplayedCount.toString())
             }
@@ -169,3 +191,25 @@ private fun BoxWithArtwork(p: PodcastWithCounts) {
         Artwork(p.podcast.artworkUrl, maxWidth, corner = 6.dp)
     }
 }
+
+/** Minimum tile width; the grid fits as many columns as this allows. */
+private val LibraryGridSize.minTile: Dp
+    get() = when (this) {
+        LibraryGridSize.SMALL -> 72.dp
+        LibraryGridSize.MEDIUM -> 104.dp
+        LibraryGridSize.LARGE -> 150.dp
+    }
+
+private val LibraryGridSize.spacing: Dp
+    get() = when (this) {
+        LibraryGridSize.SMALL -> 6.dp
+        LibraryGridSize.MEDIUM -> 10.dp
+        LibraryGridSize.LARGE -> 12.dp
+    }
+
+val LibraryGridSize.label: String
+    get() = when (this) {
+        LibraryGridSize.SMALL -> "Small"
+        LibraryGridSize.MEDIUM -> "Medium"
+        LibraryGridSize.LARGE -> "Large"
+    }
