@@ -29,7 +29,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 - **Images:** Coil 2; Palette for the artwork-tinted player and headers
 - **Up Next drag and drop:** sh.calvin.reorderable
 - **Monitoring:** Sentry Android SDK + OkHttp, SQLite (Room) and Compose navigation integrations
-- **Build:** tvtracker's Gradle setup (AGP 8.7.3, Gradle 8.9, JDK 17), CI workflow and release signing pattern
+- **Build:** tvtracker's Gradle setup (AGP 8.7.3, Gradle 8.14.8, JDK 17), CI workflow and release signing pattern
 - **Min SDK:** 26 (Android 8.0); target/compile SDK 35
 
 ## 3. Functional requirements

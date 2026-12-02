@@ -88,6 +88,14 @@ jobs:
           fi
           ./gradlew "${tasks[@]}" --stacktrace
 
+      # Release-only tasks (like the Sentry mapping upload) don't run on
+      # branch builds, so plan the release build to catch setup errors early.
+      - name: Check release build configuration
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: ./gradlew :app:assembleRelease --dry-run --stacktrace
+
       - name: Upload debug APK
         id: debug-apk
         uses: actions/upload-artifact@v4
