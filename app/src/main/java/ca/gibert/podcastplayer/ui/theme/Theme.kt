@@ -19,8 +19,9 @@ val Indigo = Color(0xFF4338CA)
 val IndigoLight = Color(0xFFA5B4FC)
 
 private val DarkColors = darkColorScheme(
-    primary = TealLight,
-    onPrimary = Color(0xFF00201C),
+    // White accents on dark surfaces; filled controls get dark content.
+    primary = Color.White,
+    onPrimary = Color(0xFF0B0F17),
     primaryContainer = Color(0xFF0F4F48),
     onPrimaryContainer = Color(0xFFB7F5EA),
     secondary = IndigoLight,
