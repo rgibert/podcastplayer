@@ -27,6 +27,9 @@ enum class SwipeAction { NONE, PLAY_NEXT, PLAY_LAST, ARCHIVE, DOWNLOAD }
 
 enum class LibrarySort { NAME, DATE_ADDED, LATEST_EPISODE }
 
+/** Size of the artwork tiles on the Podcasts grid. MEDIUM is the original size. */
+enum class LibraryGridSize { SMALL, MEDIUM, LARGE }
+
 data class PlaybackEffects(
     val speed: Float = 1.0f,
     val trimSilence: Boolean = false,
@@ -49,6 +52,7 @@ data class AppSettings(
     val swipeStartToEnd: SwipeAction = SwipeAction.PLAY_LAST,
     val swipeEndToStart: SwipeAction = SwipeAction.ARCHIVE,
     val librarySort: LibrarySort = LibrarySort.LATEST_EPISODE,
+    val libraryGridSize: LibraryGridSize = LibraryGridSize.MEDIUM,
     val lastEpisodeId: Long? = null,
 )
 
@@ -82,6 +86,7 @@ class SettingsStore(context: Context) {
             prefs[SWIPE_START] = next.swipeStartToEnd.name
             prefs[SWIPE_END] = next.swipeEndToStart.name
             prefs[LIBRARY_SORT] = next.librarySort.name
+            prefs[LIBRARY_GRID_SIZE] = next.libraryGridSize.name
             if (next.lastEpisodeId != null) prefs[LAST_EPISODE] = next.lastEpisodeId else prefs.remove(LAST_EPISODE)
         }
     }
@@ -108,6 +113,7 @@ class SettingsStore(context: Context) {
             swipeStartToEnd = enumOr(this[SWIPE_START], d.swipeStartToEnd),
             swipeEndToStart = enumOr(this[SWIPE_END], d.swipeEndToStart),
             librarySort = enumOr(this[LIBRARY_SORT], d.librarySort),
+            libraryGridSize = enumOr(this[LIBRARY_GRID_SIZE], d.libraryGridSize),
             lastEpisodeId = this[LAST_EPISODE],
         )
     }
@@ -133,6 +139,7 @@ class SettingsStore(context: Context) {
         val SWIPE_START = stringPreferencesKey("swipe_start_to_end")
         val SWIPE_END = stringPreferencesKey("swipe_end_to_start")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
+        val LIBRARY_GRID_SIZE = stringPreferencesKey("library_grid_size")
         val LAST_EPISODE = longPreferencesKey("last_episode_id")
     }
 }

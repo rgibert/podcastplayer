@@ -29,12 +29,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.BuildConfig
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.AutoDelete
+import ca.gibert.podcastplayer.data.settings.LibraryGridSize
 import ca.gibert.podcastplayer.data.settings.SwipeAction
 import ca.gibert.podcastplayer.data.settings.ThemeMode
 import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.player.EffectsEditor
+import ca.gibert.podcastplayer.ui.podcasts.label
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,6 +123,9 @@ fun SettingsScreen(
                     ThemeMode.SYSTEM -> "Follow system"
                 }
             }) { v -> update { it.copy(theme = v) } }
+            ChoiceRow("Podcast grid size", s.libraryGridSize, LibraryGridSize.entries, label = { it.label }) { v ->
+                update { it.copy(libraryGridSize = v) }
+            }
 
             SectionTitle("Playback")
             ChoiceRow("Skip back", s.skipBackSec, listOf(5, 10, 15, 20, 30), label = { "${it}s" }) { v ->
