@@ -36,6 +36,7 @@ import ca.gibert.podcastplayer.AppContainer
 import ca.gibert.podcastplayer.data.feed.Durations
 import ca.gibert.podcastplayer.data.feed.ParsedFeed
 import ca.gibert.podcastplayer.data.repo.PodcastRepository
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EmptyState
 import ca.gibert.podcastplayer.ui.common.Formats
@@ -69,6 +70,7 @@ class PreviewViewModel(private val c: AppContainer, val feedUrl: String) : ViewM
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ErrorReports.handled(e, "feed_preview", url = feedUrl)
                 _state.update { it.copy(loading = false, error = e.message ?: "Couldn't load this feed") }
             }
         }
@@ -84,6 +86,7 @@ class PreviewViewModel(private val c: AppContainer, val feedUrl: String) : ViewM
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ErrorReports.handled(e, "subscribe", url = feedUrl)
                 _state.update { it.copy(subscribing = false, error = e.message ?: "Couldn't subscribe") }
             }
         }

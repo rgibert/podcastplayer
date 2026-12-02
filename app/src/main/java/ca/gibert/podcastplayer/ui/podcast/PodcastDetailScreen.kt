@@ -56,6 +56,7 @@ import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeSort
 import ca.gibert.podcastplayer.data.db.PodcastEntity
 import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EpisodeList
 import ca.gibert.podcastplayer.ui.common.LocalContainer
@@ -159,7 +160,15 @@ fun PodcastDetailScreen(
                 scope.launch {
                     refreshing = true
                     runCatching { c.podcasts.refresh(podcastId) }
-                        .onFailure { snackbar.showSnackbar("Couldn't refresh: ${it.message}") }
+                        .onFailure {
+                            ErrorReports.handled(
+                                it,
+                                "feed_refresh",
+                                url = podcast?.feedUrl,
+                                tags = mapOf("trigger" to "manual"),
+                            )
+                            snackbar.showSnackbar("Couldn't refresh: ${it.message}")
+                        }
                     refreshing = false
                 }
             },

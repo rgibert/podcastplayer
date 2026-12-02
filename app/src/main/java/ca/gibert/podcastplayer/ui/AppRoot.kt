@@ -47,6 +47,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.discover.DiscoverScreen
 import ca.gibert.podcastplayer.ui.discover.PodcastPreviewScreen
@@ -105,6 +106,11 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
     val currentRoute = backStack?.destination?.route
 
     RequestNotificationPermission()
+
+    val container = LocalContainer.current
+    LaunchedEffect(container) {
+        container.player.errors.collect { snackbar.showSnackbar(it) }
+    }
 
     val pendingEpisode by openEpisodeRequests.collectAsStateWithLifecycle()
     LaunchedEffect(pendingEpisode) {

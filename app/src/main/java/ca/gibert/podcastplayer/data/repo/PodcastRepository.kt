@@ -18,6 +18,7 @@ import ca.gibert.podcastplayer.data.feed.ParsedEpisode
 import ca.gibert.podcastplayer.data.feed.ParsedFeed
 import ca.gibert.podcastplayer.data.settings.SettingsStore
 import ca.gibert.podcastplayer.download.Downloads
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.notifications.NewEpisodeNotice
 import ca.gibert.podcastplayer.notifications.Notifier
 import io.sentry.Sentry
@@ -33,7 +34,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
-import java.net.URI
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -203,7 +203,7 @@ class PodcastRepository(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Sentry.addBreadcrumb("Feed refresh failed: ${e.javaClass.simpleName}")
+                        ErrorReports.handled(e, "feed_refresh", url = p.feedUrl)
                         null
                     }
                 }
@@ -268,7 +268,7 @@ class PodcastRepository(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            reportImportFailure(entry, e)
+                            ErrorReports.handled(e, "opml_import", url = entry.feedUrl)
                             OpmlImportFailure(entry, e.message ?: e.javaClass.simpleName)
                         } finally {
                             onProgress(done.incrementAndGet(), total)
@@ -286,15 +286,6 @@ class PodcastRepository(
             }
         }
         return OpmlImportResult(imported = total - failures.size, failed = failures, skipped = doc.skipped)
-    }
-
-    /** Sends a per-feed import failure to Sentry. Only the host is attached, not the full feed URL. */
-    private fun reportImportFailure(entry: OpmlEntry, e: Exception) {
-        Sentry.captureException(e) { scope ->
-            scope.level = SentryLevel.WARNING
-            scope.setTag("feature", "opml_import")
-            runCatching { URI(entry.feedUrl).host }.getOrNull()?.let { scope.setTag("feed_host", it) }
-        }
     }
 
     suspend fun exportOpml(): String =

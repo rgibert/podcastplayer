@@ -1,5 +1,6 @@
 package ca.gibert.podcastplayer.data.feed
 
+import ca.gibert.podcastplayer.data.HttpStatusException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -32,7 +33,7 @@ class FeedFetcher(
                 .build()
             client.newCall(request).execute().use { response ->
                 if (response.code == 304) return@withContext FetchResult.NotModified
-                if (!response.isSuccessful) throw IOException("Feed returned HTTP ${response.code}")
+                if (!response.isSuccessful) throw HttpStatusException(response.code, "Feed returned HTTP ${response.code}")
                 val body = response.body ?: throw IOException("Feed was empty")
                 val charset = body.contentType()?.charset()?.name()
                 val feed = body.byteStream().use { parser.parse(it, charset) }

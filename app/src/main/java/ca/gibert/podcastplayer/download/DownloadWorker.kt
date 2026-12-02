@@ -9,8 +9,10 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import ca.gibert.podcastplayer.PodcastPlayerApp
+import ca.gibert.podcastplayer.data.HttpStatusException
 import ca.gibert.podcastplayer.data.db.DownloadEntity
 import ca.gibert.podcastplayer.data.db.DownloadStatus
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,10 +42,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
-                onError(episodeId, e)
+                // Network trouble is expected and retried; only report once the retries run out.
+                onError(episodeId, e, reportOnGiveUp = true)
             } catch (e: Exception) {
-                Sentry.captureException(e)
-                onError(episodeId, e)
+                // Unexpected: report right away.
+                ErrorReports.handled(e, "download", url = enclosureUrl(episodeId))
+                onError(episodeId, e, reportOnGiveUp = false)
             }
         }
     }
@@ -75,7 +79,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     part.delete()
                     throw IOException("Range not satisfiable")
                 }
-                !response.isSuccessful -> throw IOException("HTTP ${response.code}")
+                !response.isSuccessful -> throw HttpStatusException(response.code)
                 response.code != 206 -> offset = 0L // Server ignored the range or the file changed.
             }
             val body = response.body ?: throw IOException("Empty body")
@@ -132,7 +136,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         Result.success()
     }
 
-    private suspend fun onError(episodeId: Long, e: Exception): Result {
+    private suspend fun onError(episodeId: Long, e: Exception, reportOnGiveUp: Boolean): Result {
         val record = dao.get(episodeId) ?: return Result.success()
         val attempts = record.attempts + 1
         return if (attempts < MAX_ATTEMPTS) {
@@ -140,9 +144,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             Result.retry()
         } else {
             dao.upsert(record.copy(status = DownloadStatus.FAILED, attempts = attempts, errorMessage = e.message ?: "Download failed"))
+            if (reportOnGiveUp) {
+                ErrorReports.handled(e, "download", url = enclosureUrl(episodeId), tags = mapOf("gave_up" to "true"))
+            }
             Result.failure()
         }
     }
+
+    /** Best-effort lookup for error reports; never throws (except cancellation). */
+    private suspend fun enclosureUrl(episodeId: Long): String? =
+        try {
+            container.db.episodeDao().get(episodeId)?.enclosureUrl
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
     private suspend fun trySetForeground(title: String, bytes: Long, total: Long?) {
         try {
@@ -150,6 +167,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } catch (_: IllegalStateException) {
             // Android 12+ refuses foreground starts from the background; the
             // work still runs, just without the ongoing notification.
+            Sentry.addBreadcrumb("Download ran without foreground notification")
         }
     }
 

@@ -39,6 +39,7 @@ import ca.gibert.podcastplayer.data.settings.AutoDelete
 import ca.gibert.podcastplayer.data.settings.LibraryGridSize
 import ca.gibert.podcastplayer.data.settings.SwipeAction
 import ca.gibert.podcastplayer.data.settings.ThemeMode
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
@@ -105,7 +106,10 @@ fun SettingsScreen(
                         if (action == SnackbarResult.ActionPerformed) importProblems = r
                     }
                 }
-            }.onFailure { snackbar.showSnackbar("Import failed: ${it.message}") }
+            }.onFailure {
+                ErrorReports.handled(it, "opml_import")
+                snackbar.showSnackbar("Import failed: ${it.message}")
+            }
         }
     }
 
@@ -119,6 +123,7 @@ fun SettingsScreen(
                         ?: error("Couldn't write file")
                 }
             }
+            result.exceptionOrNull()?.let { ErrorReports.handled(it, "opml_export") }
             snackbar.showSnackbar(if (result.isSuccess) "Subscriptions exported" else "Export failed")
         }
     }

@@ -48,6 +48,7 @@ import ca.gibert.podcastplayer.data.repo.LibraryItem
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.LibraryGridSize
 import ca.gibert.podcastplayer.data.settings.LibrarySort
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EmptyState
 import ca.gibert.podcastplayer.ui.common.LocalContainer
@@ -135,7 +136,10 @@ fun PodcastsScreen(
                     result.onSuccess {
                         if (it.newEpisodes > 0) snackbar.showSnackbar("${it.newEpisodes} new episodes")
                         if (it.failed > 0) snackbar.showSnackbar("${it.failed} feeds couldn't be refreshed")
-                    }.onFailure { snackbar.showSnackbar("Refresh failed: ${it.message}") }
+                    }.onFailure {
+                        ErrorReports.handled(it, "refresh_all", tags = mapOf("trigger" to "manual"))
+                        snackbar.showSnackbar("Refresh failed: ${it.message}")
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize().padding(padding),
