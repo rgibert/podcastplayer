@@ -16,12 +16,13 @@ class EpisodeActions(private val c: AppContainer) {
     fun archive(ids: List<Long>) = launch { c.podcasts.archive(ids) }
     fun unarchive(ids: List<Long>) = launch { c.podcasts.unarchive(ids) }
 
-    fun swipe(action: SwipeAction, id: Long) {
+    /** [archived] makes the archive swipe toggle, so it unarchives an already-archived episode. */
+    fun swipe(action: SwipeAction, id: Long, archived: Boolean = false) {
         when (action) {
             SwipeAction.NONE -> Unit
             SwipeAction.PLAY_NEXT -> playNext(listOf(id))
             SwipeAction.PLAY_LAST -> playLast(listOf(id))
-            SwipeAction.ARCHIVE -> archive(listOf(id))
+            SwipeAction.ARCHIVE -> if (archived) unarchive(listOf(id)) else archive(listOf(id))
             SwipeAction.DOWNLOAD -> download(listOf(id))
         }
     }

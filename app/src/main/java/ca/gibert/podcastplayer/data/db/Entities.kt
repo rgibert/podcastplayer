@@ -1,5 +1,6 @@
 package ca.gibert.podcastplayer.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -54,6 +55,8 @@ data class PodcastSettingsEntity(
     val autoAddToQueue: AutoAddMode = AutoAddMode.OFF,
     val notifyNewEpisodes: Boolean = true,
     val episodeSort: EpisodeSort = EpisodeSort.NEWEST_FIRST,
+    /** Whether archived episodes are listed on the podcast page. Added in DB v2. */
+    @ColumnInfo(defaultValue = "0") val showArchived: Boolean = false,
 )
 
 enum class PlayedState { UNPLAYED, IN_PROGRESS, PLAYED }
