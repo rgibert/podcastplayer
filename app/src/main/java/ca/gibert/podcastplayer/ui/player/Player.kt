@@ -1,0 +1,330 @@
+package ca.gibert.podcastplayer.ui.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
+import ca.gibert.podcastplayer.data.feed.Durations
+import ca.gibert.podcastplayer.data.settings.AppSettings
+import ca.gibert.podcastplayer.playback.PlayerUiState
+import ca.gibert.podcastplayer.playback.SleepState
+import ca.gibert.podcastplayer.ui.common.Artwork
+import ca.gibert.podcastplayer.ui.common.LocalContainer
+import ca.gibert.podcastplayer.ui.common.rememberArtworkColor
+import kotlinx.coroutines.flow.flowOf
+
+/** The episode the player is on (or last played), joined with its podcast. */
+@Composable
+fun rememberNowPlaying(): Pair<PlayerUiState, EpisodeWithPodcast?> {
+    val c = LocalContainer.current
+    val state by c.player.state.collectAsStateWithLifecycle()
+    val episode by remember(state.episodeId) {
+        state.episodeId?.let { c.podcasts.episode(it) } ?: flowOf(null)
+    }.collectAsStateWithLifecycle(null)
+    return state to episode
+}
+
+@Composable
+fun MiniPlayer(onExpand: () -> Unit) {
+    val c = LocalContainer.current
+    val (state, item) = rememberNowPlaying()
+    val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
+    item ?: return
+    val progress = when {
+        state.durationMs > 0 -> state.positionMs.toFloat() / state.durationMs
+        else -> item.episode.durationSec?.takeIf { it > 0 }?.let { item.episode.positionMs / 1000f / it } ?: 0f
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 3.dp) {
+        Column {
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClickLabel = "Open player", onClick = onExpand)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Artwork(item.artworkUrl, 44.dp, corner = 6.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(item.episode.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        item.podcast.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                SkipButton("${settings.skipBackSec}", back = true, small = true) { c.player.skipBack() }
+                PlayPauseIcon(state, small = true) { c.player.togglePlayPause() }
+                SkipButton("${settings.skipForwardSec}", back = false, small = true) { c.player.skipForward() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayPauseIcon(state: PlayerUiState, small: Boolean, onClick: () -> Unit) {
+    val size = if (small) 40.dp else 76.dp
+    Box(contentAlignment = Alignment.Center) {
+        FilledIconButton(
+            onClick = onClick,
+            modifier = Modifier.size(size),
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary),
+        ) {
+            Icon(
+                if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                modifier = Modifier.size(if (small) 24.dp else 44.dp),
+            )
+        }
+        if (state.isBuffering) CircularProgressIndicator(Modifier.size(size), strokeWidth = 2.dp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FullPlayer(
+    onCollapse: () -> Unit,
+    onOpenPodcast: (Long) -> Unit,
+    onOpenEpisode: (Long) -> Unit,
+) {
+    val c = LocalContainer.current
+    val (state, item) = rememberNowPlaying()
+    val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
+    val sleep by c.sleepTimer.state.collectAsStateWithLifecycle()
+    val queue by c.queue.queue.collectAsStateWithLifecycle(emptyList())
+    val podcastSettings by remember(item?.podcast?.id) {
+        item?.podcast?.id?.let { c.podcasts.podcastSettings(it) } ?: flowOf(null)
+    }.collectAsStateWithLifecycle(null)
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var showEffects by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    val tint = rememberArtworkColor(item?.artworkUrl, MaterialTheme.colorScheme.surfaceContainerHigh)
+
+    BackHandler(onBack = onCollapse)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(tint, MaterialTheme.colorScheme.background)))
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onCollapse) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close player") }
+            TabRow(
+                selectedTabIndex = tab,
+                containerColor = Color.Transparent,
+                modifier = Modifier.weight(1f).padding(end = 48.dp),
+            ) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Now Playing") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Up Next (${queue.size})") })
+            }
+        }
+
+        if (tab == 1) {
+            UpNextList(onOpenEpisode = { onCollapse(); onOpenEpisode(it) }, modifier = Modifier.fillMaxSize())
+            return@Column
+        }
+
+        if (item == null) return@Column
+        val ps = podcastSettings
+        val speed = if (ps != null && ps.effectsOverride) ps.speed else settings.effects.speed
+
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val side = minOf(maxWidth, maxHeight) - 16.dp
+                Artwork(item.artworkUrl, side.coerceAtLeast(120.dp), corner = 16.dp)
+            }
+            Text(
+                item.episode.title,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { onCollapse(); onOpenEpisode(item.episode.id) },
+            )
+            Text(
+                item.podcast.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 4.dp).clickable { onCollapse(); onOpenPodcast(item.podcast.id) },
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Scrubber(state, item)
+
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SkipButton("${settings.skipBackSec}", back = true) { c.player.skipBack() }
+                PlayPauseIcon(state, small = false) { c.player.togglePlayPause() }
+                SkipButton("${settings.skipForwardSec}", back = false) { c.player.skipForward() }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AssistChip(onClick = { showEffects = true }, label = { Text(formatSpeed(speed)) })
+                AssistChip(
+                    onClick = { showSleep = true },
+                    leadingIcon = { Icon(Icons.Outlined.Bedtime, contentDescription = null, Modifier.size(18.dp)) },
+                    label = {
+                        Text(
+                            when (sleep) {
+                                is SleepState.Timed -> "On"
+                                SleepState.EndOfEpisode -> "End"
+                                SleepState.Off -> "Sleep"
+                            },
+                        )
+                    },
+                )
+                AssistChip(
+                    onClick = { c.actions.markPlayed(listOf(item.episode.id)) },
+                    leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null, Modifier.size(18.dp)) },
+                    label = { Text("Played") },
+                )
+            }
+        }
+    }
+
+    if (showEffects) {
+        ModalBottomSheet(onDismissRequest = { showEffects = false }) { EffectsSheetContent(item?.podcast?.id) }
+    }
+    if (showSleep) {
+        ModalBottomSheet(onDismissRequest = { showSleep = false }) { SleepTimerSheetContent { showSleep = false } }
+    }
+}
+
+@Composable
+private fun Scrubber(state: PlayerUiState, item: EpisodeWithPodcast) {
+    val c = LocalContainer.current
+    val isCurrentLoaded = state.hasMedia && state.episodeId == item.episode.id
+    val duration = when {
+        isCurrentLoaded && state.durationMs > 0 -> state.durationMs
+        else -> (item.episode.durationSec ?: 0L) * 1000
+    }
+    val position = if (isCurrentLoaded) state.positionMs else item.episode.positionMs
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    val shown = if (dragging) dragValue else if (duration > 0) position.toFloat() / duration else 0f
+
+    Slider(
+        value = shown.coerceIn(0f, 1f),
+        onValueChange = {
+            dragging = true
+            dragValue = it
+        },
+        onValueChangeFinished = {
+            if (duration > 0) c.player.seekTo((dragValue * duration).toLong())
+            dragging = false
+        },
+        enabled = duration > 0 && isCurrentLoaded,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(Modifier.fillMaxWidth()) {
+        val posSec = ((if (dragging) (dragValue * duration).toLong() else position) / 1000)
+        Text(Durations.format(posSec), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+        Text(
+            "-" + Durations.format(((duration / 1000) - posSec).coerceAtLeast(0)),
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+/** Circular-arrow skip button labelled with the configured interval. */
+@Composable
+private fun SkipButton(seconds: String, back: Boolean, small: Boolean = false, onClick: () -> Unit) {
+    val box = if (small) 40.dp else 64.dp
+    Box(
+        Modifier
+            .size(box)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = if (back) "Skip back $seconds seconds" else "Skip forward $seconds seconds" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Outlined.Replay,
+            contentDescription = null,
+            modifier = Modifier
+                .size(if (small) 30.dp else 48.dp)
+                .graphicsLayer { if (!back) scaleX = -1f },
+        )
+        Text(
+            seconds,
+            style = if (small) MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp) else MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(top = if (small) 3.dp else 5.dp),
+        )
+    }
+}

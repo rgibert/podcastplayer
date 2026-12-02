@@ -1,0 +1,32 @@
+package ca.gibert.podcastplayer
+
+import ca.gibert.podcastplayer.data.settings.SwipeAction
+import kotlinx.coroutines.launch
+
+/** Fire-and-forget episode actions shared by every screen. */
+class EpisodeActions(private val c: AppContainer) {
+    fun play(id: Long) = c.player.play(id)
+    fun playNext(ids: List<Long>) = launch { c.queue.playNext(ids) }
+    fun playLast(ids: List<Long>) = launch { c.queue.playLast(ids) }
+    fun removeFromQueue(id: Long) = launch { c.queue.remove(id) }
+    fun download(ids: List<Long>) = launch { c.downloads.enqueue(ids) }
+    fun deleteDownload(ids: List<Long>) = launch { c.downloads.deleteAll(ids) }
+    fun markPlayed(ids: List<Long>) = launch { c.podcasts.markPlayed(ids) }
+    fun markUnplayed(ids: List<Long>) = launch { c.podcasts.markUnplayed(ids) }
+    fun archive(ids: List<Long>) = launch { c.podcasts.archive(ids) }
+    fun unarchive(ids: List<Long>) = launch { c.podcasts.unarchive(ids) }
+
+    fun swipe(action: SwipeAction, id: Long) {
+        when (action) {
+            SwipeAction.NONE -> Unit
+            SwipeAction.PLAY_NEXT -> playNext(listOf(id))
+            SwipeAction.PLAY_LAST -> playLast(listOf(id))
+            SwipeAction.ARCHIVE -> archive(listOf(id))
+            SwipeAction.DOWNLOAD -> download(listOf(id))
+        }
+    }
+
+    private fun launch(block: suspend () -> Unit) {
+        c.appScope.launch { block() }
+    }
+}

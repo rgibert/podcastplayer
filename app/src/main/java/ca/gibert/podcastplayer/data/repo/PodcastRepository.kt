@@ -1,0 +1,314 @@
+package ca.gibert.podcastplayer.data.repo
+
+import androidx.room.withTransaction
+import ca.gibert.podcastplayer.data.db.AppDatabase
+import ca.gibert.podcastplayer.data.db.AutoAddMode
+import ca.gibert.podcastplayer.data.db.EpisodeEntity
+import ca.gibert.podcastplayer.data.db.EpisodeSort
+import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
+import ca.gibert.podcastplayer.data.db.PodcastEntity
+import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
+import ca.gibert.podcastplayer.data.db.PodcastWithCounts
+import ca.gibert.podcastplayer.data.feed.FeedFetcher
+import ca.gibert.podcastplayer.data.feed.FetchResult
+import ca.gibert.podcastplayer.data.feed.Opml
+import ca.gibert.podcastplayer.data.feed.OpmlEntry
+import ca.gibert.podcastplayer.data.feed.ParsedEpisode
+import ca.gibert.podcastplayer.data.feed.ParsedFeed
+import ca.gibert.podcastplayer.data.settings.SettingsStore
+import ca.gibert.podcastplayer.download.Downloads
+import ca.gibert.podcastplayer.notifications.NewEpisodeNotice
+import ca.gibert.podcastplayer.notifications.Notifier
+import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import org.xmlpull.v1.XmlPullParser
+import java.io.InputStream
+import java.time.Instant
+
+data class RefreshSummary(val refreshed: Int, val failed: Int, val newEpisodes: Int)
+
+class PodcastRepository(
+    private val db: AppDatabase,
+    private val fetcher: FeedFetcher,
+    private val queue: QueueRepository,
+    private val downloads: Downloads,
+    private val notifier: Notifier,
+    private val settings: SettingsStore,
+    private val newXmlParser: () -> XmlPullParser,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val podcasts = db.podcastDao()
+    private val episodes = db.episodeDao()
+
+    // ---- Observation ----
+
+    val library: Flow<List<PodcastWithCounts>> = podcasts.observeAllWithCounts()
+
+    fun podcast(id: Long): Flow<PodcastEntity?> = podcasts.observe(id)
+
+    fun podcastSettings(id: Long): Flow<PodcastSettingsEntity> =
+        podcasts.observeSettings(id).map { it ?: PodcastSettingsEntity(podcastId = id) }
+
+    fun episodesFor(podcastId: Long): Flow<List<EpisodeWithPodcast>> =
+        combine(episodes.observeForPodcast(podcastId), podcastSettings(podcastId)) { list, s ->
+            if (s.episodeSort == EpisodeSort.OLDEST_FIRST) list.asReversed() else list
+        }
+
+    fun episode(id: Long): Flow<EpisodeWithPodcast?> = episodes.observeWithPodcast(id)
+
+    fun newReleases(days: Int = 14): Flow<List<EpisodeWithPodcast>> =
+        episodes.observeNewReleases(clock() - days * DAY_MS)
+
+    val inProgress: Flow<List<EpisodeWithPodcast>> = episodes.observeInProgress()
+    val downloaded: Flow<List<EpisodeWithPodcast>> = episodes.observeDownloads()
+
+    fun subscribedIdFor(feedUrl: String): Flow<Long?> = podcasts.observeIdByFeedUrl(feedUrl)
+
+    // ---- Subscriptions ----
+
+    /** Fetches a feed for preview without saving anything. */
+    suspend fun preview(feedUrl: String): ParsedFeed =
+        fetchFresh(normalizeUrl(feedUrl)).feed
+
+    private suspend fun fetchFresh(url: String): FetchResult.Fetched =
+        fetcher.fetch(url) as? FetchResult.Fetched ?: throw java.io.IOException("Feed could not be loaded")
+
+    /** Subscribes (or returns the existing subscription). */
+    suspend fun subscribe(feedUrl: String, fallbackTitle: String? = null): Long {
+        val url = normalizeUrl(feedUrl)
+        podcasts.getByFeedUrl(url)?.let { return it.id }
+        val fetched = fetchFresh(url)
+        val feed = fetched.feed
+        val now = clock()
+        return db.withTransaction {
+            val id = podcasts.insert(
+                PodcastEntity(
+                    feedUrl = url,
+                    title = feed.title.ifBlank { fallbackTitle ?: url },
+                    author = feed.author,
+                    description = feed.description,
+                    artworkUrl = feed.artworkUrl,
+                    website = feed.website,
+                    subscribedAt = now,
+                    lastRefreshedAt = now,
+                    etag = fetched.etag,
+                    lastModified = fetched.lastModified,
+                    latestEpisodeAt = feed.episodes.mapNotNull { it.pubDate }.maxOrNull(),
+                ),
+            )
+            podcasts.upsertSettings(PodcastSettingsEntity(podcastId = id))
+            episodes.insertAll(feed.episodes.dedupe().map { it.toEntity(id, now) })
+            id
+        }
+    }
+
+    suspend fun unsubscribe(podcastId: Long) {
+        downloads.deleteAll(episodes.idsForPodcast(podcastId))
+        podcasts.delete(podcastId)
+    }
+
+    suspend fun updateSettings(settings: PodcastSettingsEntity) = podcasts.upsertSettings(settings)
+
+    // ---- Refresh ----
+
+    /** Refreshes one podcast. Returns ids of genuinely new episodes. */
+    suspend fun refresh(podcastId: Long): List<Long> {
+        val podcast = podcasts.get(podcastId) ?: return emptyList()
+        return when (val result = fetcher.fetch(podcast.feedUrl, podcast.etag, podcast.lastModified)) {
+            FetchResult.NotModified -> {
+                podcasts.update(podcast.copy(lastRefreshedAt = clock()))
+                emptyList()
+            }
+            is FetchResult.Fetched -> merge(podcast, result)
+        }
+    }
+
+    private suspend fun merge(podcast: PodcastEntity, result: FetchResult.Fetched): List<Long> {
+        val feed = result.feed
+        val now = clock()
+        return db.withTransaction {
+            val knownGuids = episodes.guidsForPodcast(podcast.id).toHashSet()
+            val knownUrls = episodes.enclosureUrlsForPodcast(podcast.id).toHashSet()
+            val parsed = feed.episodes.dedupe()
+            val (existing, fresh) = parsed.partition { it.guid in knownGuids || it.enclosureUrl in knownUrls }
+
+            for (e in existing.filter { it.guid in knownGuids }) {
+                episodes.updateMetadata(
+                    podcastId = podcast.id,
+                    guid = e.guid,
+                    title = e.title,
+                    description = e.description,
+                    durationSec = e.durationSec,
+                    enclosureUrl = e.enclosureUrl,
+                    enclosureType = e.enclosureType,
+                    enclosureLength = e.enclosureLength,
+                    imageUrl = e.imageUrl,
+                )
+            }
+            val inserted = episodes.insertAll(fresh.map { it.toEntity(podcast.id, now) })
+            val previousLatest = podcast.latestEpisodeAt ?: 0L
+            // Only episodes newer than what we'd already seen count as "new";
+            // back-catalogue additions are stored quietly.
+            val newIds = fresh.zip(inserted)
+                .filter { (e, rowId) -> rowId > 0 && (e.pubDate ?: now) > previousLatest }
+                .map { it.second }
+
+            podcasts.update(
+                podcast.copy(
+                    title = feed.title,
+                    author = feed.author,
+                    description = feed.description,
+                    artworkUrl = feed.artworkUrl ?: podcast.artworkUrl,
+                    website = feed.website,
+                    lastRefreshedAt = now,
+                    etag = result.etag,
+                    lastModified = result.lastModified,
+                    latestEpisodeAt = maxOf(previousLatest, feed.episodes.mapNotNull { it.pubDate }.maxOrNull() ?: 0L)
+                        .takeIf { it > 0 },
+                ),
+            )
+            newIds
+        }
+    }
+
+    /**
+     * Refreshes every subscription (4 at a time), then applies per-podcast
+     * auto-download / auto-queue rules and posts notifications.
+     */
+    suspend fun refreshAll(notify: Boolean = true): RefreshSummary = coroutineScope {
+        val all = podcasts.getAll()
+        val gate = Semaphore(4)
+        val results = all.map { p ->
+            async {
+                gate.withPermit {
+                    try {
+                        p to refresh(p.id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Sentry.addBreadcrumb("Feed refresh failed: ${e.javaClass.simpleName}")
+                        null
+                    }
+                }
+            }
+        }.awaitAll()
+
+        val notices = mutableListOf<NewEpisodeNotice>()
+        val globalNotify = settings.current().newEpisodeNotifications
+        var newCount = 0
+        for ((podcast, newIds) in results.filterNotNull()) {
+            if (newIds.isEmpty()) continue
+            newCount += newIds.size
+            handleNewEpisodes(podcast, newIds)
+            val s = podcasts.getSettings(podcast.id) ?: PodcastSettingsEntity(podcastId = podcast.id)
+            if (notify && globalNotify && s.notifyNewEpisodes) {
+                episodes.getAll(newIds).sortedByDescending { it.pubDate }.forEach {
+                    notices += NewEpisodeNotice(it.id, podcast.title, it.title)
+                }
+            }
+        }
+        notifier.newEpisodes(notices)
+        downloads.cleanupPlayed()
+        RefreshSummary(
+            refreshed = results.count { it != null },
+            failed = results.count { it == null },
+            newEpisodes = newCount,
+        )
+    }
+
+    private suspend fun handleNewEpisodes(podcast: PodcastEntity, newIds: List<Long>) {
+        val s = podcasts.getSettings(podcast.id) ?: return
+        // Newest first so "top" puts the latest episode first.
+        val ordered = episodes.getAll(newIds).sortedByDescending { it.pubDate }.map { it.id }
+        when (s.autoAddToQueue) {
+            AutoAddMode.OFF -> Unit
+            AutoAddMode.TOP -> queue.playNext(ordered)
+            AutoAddMode.BOTTOM -> queue.playLast(ordered.asReversed())
+        }
+        if (s.autoDownload) downloads.enqueue(ordered, automatic = true)
+    }
+
+    // ---- OPML ----
+
+    /** Imports an OPML file, subscribing to each feed. Reports (done, total). */
+    suspend fun importOpml(input: InputStream, onProgress: (Int, Int) -> Unit = { _, _ -> }): Pair<Int, Int> {
+        val entries = Opml.parse(input, newXmlParser())
+        var ok = 0
+        var failed = 0
+        entries.forEachIndexed { i, entry ->
+            try {
+                subscribe(entry.feedUrl, entry.title)
+                ok++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed++
+            }
+            onProgress(i + 1, entries.size)
+        }
+        return ok to failed
+    }
+
+    suspend fun exportOpml(): String =
+        Opml.write(
+            podcasts.getAll().sortedBy { it.title.lowercase() }.map { OpmlEntry(it.title, it.feedUrl) },
+            Instant.ofEpochMilli(clock()).toString(),
+        )
+
+    // ---- Episode actions ----
+
+    suspend fun markPlayed(ids: List<Long>) {
+        episodes.markPlayed(ids, clock())
+        queue.removeAll(ids)
+        downloads.onPlayed(ids)
+    }
+
+    suspend fun markUnplayed(ids: List<Long>) = episodes.markUnplayed(ids)
+
+    suspend fun archive(ids: List<Long>) {
+        episodes.setArchived(ids, true)
+        queue.removeAll(ids)
+        downloads.deleteAll(ids)
+    }
+
+    suspend fun unarchive(ids: List<Long>) = episodes.setArchived(ids, false)
+
+    // ---- Helpers ----
+
+    private fun List<ParsedEpisode>.dedupe(): List<ParsedEpisode> =
+        distinctBy { it.guid }.distinctBy { it.enclosureUrl }
+
+    private fun ParsedEpisode.toEntity(podcastId: Long, now: Long) = EpisodeEntity(
+        podcastId = podcastId,
+        guid = guid,
+        title = title,
+        description = description,
+        pubDate = pubDate ?: now,
+        durationSec = durationSec,
+        enclosureUrl = enclosureUrl,
+        enclosureType = enclosureType,
+        enclosureLength = enclosureLength,
+        imageUrl = imageUrl,
+    )
+
+    companion object {
+        private const val DAY_MS = 24L * 60 * 60 * 1000
+
+        fun normalizeUrl(raw: String): String {
+            val s = raw.trim()
+            return when {
+                s.startsWith("feed://", ignoreCase = true) -> "https://" + s.substring(7)
+                s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true) -> s
+                else -> "https://$s"
+            }
+        }
+    }
+}

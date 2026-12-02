@@ -1,0 +1,159 @@
+package ca.gibert.podcastplayer.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+enum class ThemeMode { DARK, LIGHT, SYSTEM }
+
+enum class AutoDelete(val afterMs: Long?) {
+    OFF(null),
+    IMMEDIATELY(0L),
+    AFTER_24H(24L * 60 * 60 * 1000),
+    AFTER_7D(7L * 24 * 60 * 60 * 1000),
+}
+
+enum class SwipeAction { NONE, PLAY_NEXT, PLAY_LAST, ARCHIVE, DOWNLOAD }
+
+enum class LibrarySort { NAME, DATE_ADDED, LATEST_EPISODE }
+
+data class PlaybackEffects(
+    val speed: Float = 1.0f,
+    val trimSilence: Boolean = false,
+    val volumeBoost: Boolean = false,
+)
+
+data class AppSettings(
+    val theme: ThemeMode = ThemeMode.DARK,
+    val skipBackSec: Int = 10,
+    val skipForwardSec: Int = 45,
+    val effects: PlaybackEffects = PlaybackEffects(),
+    val playedThresholdSec: Int = 30,
+    val autoPlayQueue: Boolean = true,
+    val shakeToExtendSleep: Boolean = true,
+    val wifiOnlyDownloads: Boolean = true,
+    val chargingOnlyDownloads: Boolean = false,
+    val autoDelete: AutoDelete = AutoDelete.OFF,
+    val refreshIntervalHours: Int = 3,
+    val newEpisodeNotifications: Boolean = true,
+    val swipeStartToEnd: SwipeAction = SwipeAction.PLAY_LAST,
+    val swipeEndToStart: SwipeAction = SwipeAction.ARCHIVE,
+    val librarySort: LibrarySort = LibrarySort.LATEST_EPISODE,
+    val lastEpisodeId: Long? = null,
+)
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+class SettingsStore(context: Context) {
+
+    private val store = context.applicationContext.settingsDataStore
+
+    val settings: Flow<AppSettings> = store.data.map { it.toSettings() }
+
+    suspend fun current(): AppSettings = settings.first()
+
+    suspend fun update(transform: (AppSettings) -> AppSettings) {
+        store.edit { prefs ->
+            val next = transform(prefs.toSettings())
+            prefs[THEME] = next.theme.name
+            prefs[SKIP_BACK] = next.skipBackSec
+            prefs[SKIP_FORWARD] = next.skipForwardSec
+            prefs[SPEED] = next.effects.speed
+            prefs[TRIM] = next.effects.trimSilence
+            prefs[BOOST] = next.effects.volumeBoost
+            prefs[PLAYED_THRESHOLD] = next.playedThresholdSec
+            prefs[AUTOPLAY] = next.autoPlayQueue
+            prefs[SHAKE] = next.shakeToExtendSleep
+            prefs[WIFI_ONLY] = next.wifiOnlyDownloads
+            prefs[CHARGING_ONLY] = next.chargingOnlyDownloads
+            prefs[AUTO_DELETE] = next.autoDelete.name
+            prefs[REFRESH_HOURS] = next.refreshIntervalHours
+            prefs[NOTIFY] = next.newEpisodeNotifications
+            prefs[SWIPE_START] = next.swipeStartToEnd.name
+            prefs[SWIPE_END] = next.swipeEndToStart.name
+            prefs[LIBRARY_SORT] = next.librarySort.name
+            if (next.lastEpisodeId != null) prefs[LAST_EPISODE] = next.lastEpisodeId else prefs.remove(LAST_EPISODE)
+        }
+    }
+
+    private fun Preferences.toSettings(): AppSettings {
+        val d = AppSettings()
+        return AppSettings(
+            theme = enumOr(this[THEME], d.theme),
+            skipBackSec = this[SKIP_BACK] ?: d.skipBackSec,
+            skipForwardSec = this[SKIP_FORWARD] ?: d.skipForwardSec,
+            effects = PlaybackEffects(
+                speed = this[SPEED] ?: d.effects.speed,
+                trimSilence = this[TRIM] ?: d.effects.trimSilence,
+                volumeBoost = this[BOOST] ?: d.effects.volumeBoost,
+            ),
+            playedThresholdSec = this[PLAYED_THRESHOLD] ?: d.playedThresholdSec,
+            autoPlayQueue = this[AUTOPLAY] ?: d.autoPlayQueue,
+            shakeToExtendSleep = this[SHAKE] ?: d.shakeToExtendSleep,
+            wifiOnlyDownloads = this[WIFI_ONLY] ?: d.wifiOnlyDownloads,
+            chargingOnlyDownloads = this[CHARGING_ONLY] ?: d.chargingOnlyDownloads,
+            autoDelete = enumOr(this[AUTO_DELETE], d.autoDelete),
+            refreshIntervalHours = this[REFRESH_HOURS] ?: d.refreshIntervalHours,
+            newEpisodeNotifications = this[NOTIFY] ?: d.newEpisodeNotifications,
+            swipeStartToEnd = enumOr(this[SWIPE_START], d.swipeStartToEnd),
+            swipeEndToStart = enumOr(this[SWIPE_END], d.swipeEndToStart),
+            librarySort = enumOr(this[LIBRARY_SORT], d.librarySort),
+            lastEpisodeId = this[LAST_EPISODE],
+        )
+    }
+
+    private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
+        name?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
+
+    private companion object {
+        val THEME = stringPreferencesKey("theme")
+        val SKIP_BACK = intPreferencesKey("skip_back_sec")
+        val SKIP_FORWARD = intPreferencesKey("skip_forward_sec")
+        val SPEED = floatPreferencesKey("speed")
+        val TRIM = booleanPreferencesKey("trim_silence")
+        val BOOST = booleanPreferencesKey("volume_boost")
+        val PLAYED_THRESHOLD = intPreferencesKey("played_threshold_sec")
+        val AUTOPLAY = booleanPreferencesKey("autoplay_queue")
+        val SHAKE = booleanPreferencesKey("shake_extend_sleep")
+        val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
+        val CHARGING_ONLY = booleanPreferencesKey("charging_only_downloads")
+        val AUTO_DELETE = stringPreferencesKey("auto_delete")
+        val REFRESH_HOURS = intPreferencesKey("refresh_hours")
+        val NOTIFY = booleanPreferencesKey("notify_new_episodes")
+        val SWIPE_START = stringPreferencesKey("swipe_start_to_end")
+        val SWIPE_END = stringPreferencesKey("swipe_end_to_start")
+        val LIBRARY_SORT = stringPreferencesKey("library_sort")
+        val LAST_EPISODE = longPreferencesKey("last_episode_id")
+    }
+}
+
+/**
+ * Sentry toggles live in SharedPreferences because they are read synchronously
+ * in Application.onCreate, before anything else runs.
+ */
+class PrivacyPrefs(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("privacy", Context.MODE_PRIVATE)
+
+    var crashReporting: Boolean
+        get() = prefs.getBoolean(KEY_CRASH, true)
+        set(value) = prefs.edit().putBoolean(KEY_CRASH, value).apply()
+
+    var performanceMonitoring: Boolean
+        get() = prefs.getBoolean(KEY_PERF, true)
+        set(value) = prefs.edit().putBoolean(KEY_PERF, value).apply()
+
+    private companion object {
+        const val KEY_CRASH = "sentry_crash_reporting"
+        const val KEY_PERF = "sentry_performance"
+    }
+}

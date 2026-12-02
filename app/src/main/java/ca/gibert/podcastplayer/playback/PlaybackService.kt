@@ -1,0 +1,328 @@
+package ca.gibert.podcastplayer.playback
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.media.audiofx.LoudnessEnhancer
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import ca.gibert.podcastplayer.AppContainer
+import ca.gibert.podcastplayer.MainActivity
+import ca.gibert.podcastplayer.PodcastPlayerApp
+import ca.gibert.podcastplayer.data.db.PlayedState
+import ca.gibert.podcastplayer.data.settings.AppSettings
+import ca.gibert.podcastplayer.data.settings.PlaybackEffects
+import com.google.common.util.concurrent.ListenableFuture
+import io.sentry.Sentry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+
+    private lateinit var container: AppContainer
+    private lateinit var exo: ExoPlayer
+    private lateinit var player: PodcastForwardingPlayer
+    private var session: MediaSession? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val currentEpisodeId = MutableStateFlow<Long?>(null)
+    @Volatile private var settings = AppSettings()
+    private var enhancer: LoudnessEnhancer? = null
+    private var boostEnabled = false
+    private var tickJob: Job? = null
+    private var endedHandledFor: Long? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        container = (application as PodcastPlayerApp).container
+
+        val dataSourceFactory = DefaultDataSource.Factory(
+            this,
+            OkHttpDataSource.Factory(container.httpClient).setUserAgent(container.userAgent),
+        )
+        exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        player = PodcastForwardingPlayer(
+            exo,
+            skipBackMs = { settings.skipBackSec * 1000L },
+            skipForwardMs = { settings.skipForwardSec * 1000L },
+            beforeItemChange = ::saveOutgoing,
+        )
+        exo.addListener(listener)
+        container.sleepTimer.attach(player)
+
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, player)
+            .setCallback(SessionCallback())
+            .setSessionActivity(openApp)
+            .build()
+
+        observeSettingsAndEffects()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!exo.playWhenReady || exo.mediaItemCount == 0) {
+            saveOutgoing()
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        saveOutgoing()
+        container.sleepTimer.detach()
+        tickJob?.cancel()
+        enhancer?.release()
+        session?.run {
+            player.release()
+            release()
+        }
+        session = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---- Effects ----
+
+    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeSettingsAndEffects() {
+        val podcastSettings = currentEpisodeId.flatMapLatest { id ->
+            if (id == null) {
+                flowOf(null)
+            } else {
+                kotlinx.coroutines.flow.flow {
+                    emit(container.mediaItems.podcastSettingsFor(id))
+                }.flatMapLatest { ps ->
+                    if (ps == null) flowOf(null) else container.podcasts.podcastSettings(ps.podcastId)
+                }
+            }
+        }
+        scope.launch {
+            combine(container.settings.settings, podcastSettings) { s, ps ->
+                settings = s
+                container.mediaItems.resolveEffects(s.effects, ps)
+            }.distinctUntilChanged().collect { applyEffects(it) }
+        }
+    }
+
+    private fun applyEffects(effects: PlaybackEffects) {
+        exo.playbackParameters = PlaybackParameters(effects.speed.coerceIn(0.5f, 3.0f))
+        exo.skipSilenceEnabled = effects.trimSilence
+        boostEnabled = effects.volumeBoost
+        updateEnhancer(exo.audioSessionId)
+    }
+
+    private fun updateEnhancer(audioSessionId: Int) {
+        try {
+            if (!boostEnabled) {
+                enhancer?.setEnabled(false)
+                return
+            }
+            if (audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
+            val e = enhancer ?: LoudnessEnhancer(audioSessionId).also { enhancer = it }
+            e.setTargetGain(BOOST_GAIN_MB)
+            e.setEnabled(true)
+        } catch (e: RuntimeException) {
+            // Some devices don't support the effect; boost silently does nothing.
+            Sentry.captureException(e)
+            enhancer = null
+        }
+    }
+
+    // ---- Progress ----
+
+    private val listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val id = mediaItem?.mediaId?.toLongOrNull()
+            currentEpisodeId.value = id
+            endedHandledFor = null
+            if (id != null) {
+                scope.launch { container.settings.update { it.copy(lastEpisodeId = id) } }
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                startTicker()
+            } else {
+                tickJob?.cancel()
+                saveCurrent(playing = false)
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) handleEnded()
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            enhancer?.release()
+            enhancer = null
+            updateEnhancer(audioSessionId)
+        }
+    }
+
+    private fun startTicker() {
+        tickJob?.cancel()
+        tickJob = scope.launch {
+            var sinceSave = 0
+            while (isActive) {
+                delay(1000)
+                sinceSave++
+                if (sinceSave >= SAVE_EVERY_SEC) {
+                    sinceSave = 0
+                    saveCurrent(playing = true)
+                }
+                checkOutroSkip()
+            }
+        }
+    }
+
+    private suspend fun checkOutroSkip() {
+        val id = currentEpisodeId.value ?: return
+        val outro = container.mediaItems.podcastSettingsFor(id)?.skipOutroSec ?: 0
+        if (outro <= 0) return
+        val d = exo.duration
+        if (d == C.TIME_UNSET || d <= 0) return
+        if (exo.currentPosition >= d - outro * 1000L) handleEnded()
+    }
+
+    private fun saveCurrent(playing: Boolean) {
+        val id = currentEpisodeId.value ?: return
+        save(id, exo.currentPosition, exo.duration, playing)
+    }
+
+    /** Saves the episode that is about to be replaced. */
+    private fun saveOutgoing() {
+        if (!::exo.isInitialized) return
+        val id = exo.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        if (endedHandledFor == id) return
+        save(id, exo.currentPosition, exo.duration, playing = false)
+    }
+
+    private fun save(id: Long, positionMs: Long, durationMs: Long, playing: Boolean) {
+        val threshold = settings.playedThresholdSec * 1000L
+        val known = durationMs != C.TIME_UNSET && durationMs > 0
+        container.appScope.launch {
+            withContext(NonCancellable) {
+                val dao = container.db.episodeDao()
+                if (known) dao.fillDuration(id, durationMs / 1000)
+                if (!playing && known && durationMs - positionMs <= threshold) {
+                    container.podcasts.markPlayed(listOf(id))
+                } else if (positionMs > 0) {
+                    dao.updateProgress(id, positionMs, PlayedState.IN_PROGRESS, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    private fun handleEnded() {
+        val id = currentEpisodeId.value ?: return
+        if (endedHandledFor == id) return
+        endedHandledFor = id
+        tickJob?.cancel()
+        scope.launch {
+            container.podcasts.markPlayed(listOf(id))
+            if (container.sleepTimer.consumeEndOfEpisode()) {
+                exo.pause()
+                return@launch
+            }
+            if (!settings.autoPlayQueue) {
+                exo.pause()
+                return@launch
+            }
+            val next = container.queue.pop()
+            if (next == null) {
+                exo.pause()
+                return@launch
+            }
+            loadAndPlay(next)
+        }
+    }
+
+    private suspend fun loadAndPlay(episodeId: Long) {
+        val item = container.mediaItems.build(episodeId) ?: return
+        val start = container.mediaItems.startPosition(episodeId)
+        // Bypass the forwarding hook: the outgoing episode was already handled.
+        exo.setMediaItem(item, start)
+        exo.prepare()
+        exo.play()
+    }
+
+    // ---- Session callback ----
+
+    private inner class SessionCallback : MediaSession.Callback {
+        /** Controllers send bare media ids; resolve them to playable items. */
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            mediaItems.mapNotNull { item ->
+                item.mediaId.toLongOrNull()?.let { container.mediaItems.build(it) }
+            }.toMutableList()
+        }
+
+        /** Bluetooth/"resume" from the system: restore the last episode. */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val id = container.settings.current().lastEpisodeId
+                ?: throw UnsupportedOperationException("Nothing to resume")
+            val item = container.mediaItems.build(id) ?: throw UnsupportedOperationException("Episode gone")
+            MediaSession.MediaItemsWithStartPosition(
+                listOf(item),
+                0,
+                container.mediaItems.startPosition(id),
+            )
+        }
+    }
+
+    private companion object {
+        const val SAVE_EVERY_SEC = 10
+        const val BOOST_GAIN_MB = 600 // +6 dB
+    }
+}

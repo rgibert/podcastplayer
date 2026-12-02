@@ -1,0 +1,100 @@
+package ca.gibert.podcastplayer
+
+import android.content.Context
+import android.util.Xml
+import ca.gibert.podcastplayer.data.db.AppDatabase
+import ca.gibert.podcastplayer.data.feed.FeedFetcher
+import ca.gibert.podcastplayer.data.feed.RssParser
+import ca.gibert.podcastplayer.data.remote.PodcastIndexApi
+import ca.gibert.podcastplayer.data.repo.PodcastRepository
+import ca.gibert.podcastplayer.data.repo.QueueRepository
+import ca.gibert.podcastplayer.data.settings.PrivacyPrefs
+import ca.gibert.podcastplayer.data.settings.SettingsStore
+import ca.gibert.podcastplayer.download.Downloads
+import ca.gibert.podcastplayer.notifications.Notifier
+import ca.gibert.podcastplayer.playback.MediaItemFactory
+import ca.gibert.podcastplayer.playback.PlayerController
+import ca.gibert.podcastplayer.playback.SleepTimer
+import io.sentry.okhttp.SentryOkHttpInterceptor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.serialization.json.Json
+import okhttp3.Cache
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/** Hand-wired dependencies, same pattern as tvtracker. */
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    /** Main-thread app scope; Room and OkHttp calls switch threads themselves. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val userAgent = "PodcastPlayer/${BuildConfig.VERSION_NAME} (Android; +https://github.com/rgibert/podcastplayer)"
+
+    val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        explicitNulls = false
+        isLenient = true
+    }
+
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .cache(Cache(File(appContext.cacheDir, "http"), 20L * 1024 * 1024))
+        .addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("User-Agent", userAgent).build())
+        }
+        .addInterceptor(SentryOkHttpInterceptor())
+        .apply {
+            if (BuildConfig.DEBUG) {
+                addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
+            }
+        }
+        .build()
+
+    /** Same pool, longer read timeout, no cache: for large episode files. */
+    val downloadClient: OkHttpClient = httpClient.newBuilder()
+        .cache(null)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    val db = AppDatabase.create(appContext)
+    val settings = SettingsStore(appContext)
+    val privacy = PrivacyPrefs(appContext)
+    val notifier = Notifier(appContext)
+
+    private val newXmlParser = { Xml.newPullParser() }
+
+    val podcastIndex = PodcastIndexApi(
+        client = httpClient,
+        json = json,
+        apiKey = BuildConfig.PODCAST_INDEX_KEY,
+        apiSecret = BuildConfig.PODCAST_INDEX_SECRET,
+        userAgent = userAgent,
+    )
+
+    val queue = QueueRepository(db)
+    val downloads = Downloads(appContext, db, settings)
+
+    val podcasts = PodcastRepository(
+        db = db,
+        fetcher = FeedFetcher(httpClient, RssParser(newXmlParser)),
+        queue = queue,
+        downloads = downloads,
+        notifier = notifier,
+        settings = settings,
+        newXmlParser = newXmlParser,
+    )
+
+    val mediaItems = MediaItemFactory(db)
+    val sleepTimer = SleepTimer(appContext, settings)
+    val player = PlayerController(appContext, appScope, mediaItems, queue, settings)
+    val actions = EpisodeActions(this)
+}

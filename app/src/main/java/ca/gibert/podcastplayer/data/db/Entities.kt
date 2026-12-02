@@ -1,0 +1,154 @@
+package ca.gibert.podcastplayer.data.db
+
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Relation
+
+@Entity(
+    tableName = "podcasts",
+    indices = [Index(value = ["feedUrl"], unique = true)],
+)
+data class PodcastEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val feedUrl: String,
+    val title: String,
+    val author: String?,
+    val description: String?,
+    val artworkUrl: String?,
+    val website: String?,
+    val subscribedAt: Long,
+    val lastRefreshedAt: Long? = null,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val latestEpisodeAt: Long? = null,
+)
+
+enum class AutoAddMode { OFF, TOP, BOTTOM }
+
+enum class EpisodeSort { NEWEST_FIRST, OLDEST_FIRST }
+
+@Entity(
+    tableName = "podcast_settings",
+    foreignKeys = [
+        ForeignKey(
+            entity = PodcastEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["podcastId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class PodcastSettingsEntity(
+    @PrimaryKey val podcastId: Long,
+    /** When false the global playback effects apply. */
+    val effectsOverride: Boolean = false,
+    val speed: Float = 1.0f,
+    val trimSilence: Boolean = false,
+    val volumeBoost: Boolean = false,
+    val skipIntroSec: Int = 0,
+    val skipOutroSec: Int = 0,
+    val autoDownload: Boolean = false,
+    val autoAddToQueue: AutoAddMode = AutoAddMode.OFF,
+    val notifyNewEpisodes: Boolean = true,
+    val episodeSort: EpisodeSort = EpisodeSort.NEWEST_FIRST,
+)
+
+enum class PlayedState { UNPLAYED, IN_PROGRESS, PLAYED }
+
+@Entity(
+    tableName = "episodes",
+    foreignKeys = [
+        ForeignKey(
+            entity = PodcastEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["podcastId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["podcastId", "guid"], unique = true),
+        Index(value = ["pubDate"]),
+    ],
+)
+data class EpisodeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val podcastId: Long,
+    val guid: String,
+    val title: String,
+    val description: String?,
+    val pubDate: Long,
+    val durationSec: Long?,
+    val enclosureUrl: String,
+    val enclosureType: String?,
+    val enclosureLength: Long?,
+    val imageUrl: String?,
+    val playedState: PlayedState = PlayedState.UNPLAYED,
+    val positionMs: Long = 0,
+    val lastPlayedAt: Long? = null,
+    val archived: Boolean = false,
+    val playedAt: Long? = null,
+)
+
+enum class DownloadStatus { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
+
+@Entity(
+    tableName = "downloads",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["episodeId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class DownloadEntity(
+    @PrimaryKey val episodeId: Long,
+    val status: DownloadStatus,
+    val localPath: String?,
+    val bytesDownloaded: Long = 0,
+    val totalBytes: Long? = null,
+    val etag: String? = null,
+    val attempts: Int = 0,
+    val errorMessage: String? = null,
+    val workId: String? = null,
+    val completedAt: Long? = null,
+)
+
+@Entity(
+    tableName = "queue",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["episodeId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["position"])],
+)
+data class QueueItemEntity(
+    @PrimaryKey val episodeId: Long,
+    val position: Double,
+)
+
+/** Episode joined with its podcast and download, for list rows and the player. */
+data class EpisodeWithPodcast(
+    @Embedded val episode: EpisodeEntity,
+    @Relation(parentColumn = "podcastId", entityColumn = "id")
+    val podcast: PodcastEntity,
+    @Relation(parentColumn = "id", entityColumn = "episodeId")
+    val download: DownloadEntity?,
+) {
+    val artworkUrl: String? get() = episode.imageUrl ?: podcast.artworkUrl
+    val isDownloaded: Boolean get() = download.let { it != null && it.status == DownloadStatus.DONE && it.localPath != null }
+}
+
+/** Podcast with its unplayed count, for the library grid. */
+data class PodcastWithCounts(
+    @Embedded val podcast: PodcastEntity,
+    val unplayedCount: Int,
+)

@@ -1,0 +1,125 @@
+package ca.gibert.podcastplayer.download
+
+import android.content.Context
+import android.webkit.MimeTypeMap
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import ca.gibert.podcastplayer.data.db.AppDatabase
+import ca.gibert.podcastplayer.data.db.DownloadEntity
+import ca.gibert.podcastplayer.data.db.DownloadStatus
+import ca.gibert.podcastplayer.data.db.EpisodeEntity
+import ca.gibert.podcastplayer.data.settings.AutoDelete
+import ca.gibert.podcastplayer.data.settings.SettingsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Custom episode downloader front end. Each episode is one unique WorkManager
+ * job ("download-<episodeId>") running [DownloadWorker]; state lives in the
+ * Room `downloads` table so the UI just observes the database.
+ */
+class Downloads(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val settings: SettingsStore,
+) {
+    private val dao = db.downloadDao()
+    private val workManager get() = WorkManager.getInstance(context)
+
+    val totalBytes = dao.observeTotalBytes()
+
+    fun directory(): File = File(context.filesDir, "episodes").apply { mkdirs() }
+
+    fun targetFile(episode: EpisodeEntity): File = File(directory(), "${episode.id}.${extensionFor(episode)}")
+
+    fun partFile(target: File): File = File(target.path + ".part")
+
+    /**
+     * Queues a download. Manual downloads only need a connection (the user
+     * asked for it explicitly); automatic ones honour the Wi-Fi and charging
+     * settings.
+     */
+    suspend fun enqueue(episodeIds: List<Long>, automatic: Boolean = false) {
+        val s = settings.current()
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(
+                if (automatic && s.wifiOnlyDownloads) NetworkType.UNMETERED else NetworkType.CONNECTED,
+            )
+            .setRequiresCharging(automatic && s.chargingOnlyDownloads)
+            .setRequiresStorageNotLow(true)
+            .build()
+
+        for (id in episodeIds) {
+            val existing = dao.get(id)
+            if (existing?.status == DownloadStatus.DONE || existing?.status == DownloadStatus.RUNNING) continue
+            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setInputData(workDataOf(DownloadWorker.KEY_EPISODE_ID to id))
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(TAG)
+                .build()
+            dao.upsert(
+                DownloadEntity(
+                    episodeId = id,
+                    status = DownloadStatus.QUEUED,
+                    localPath = null,
+                    bytesDownloaded = existing?.bytesDownloaded ?: 0,
+                    totalBytes = existing?.totalBytes,
+                    etag = existing?.etag,
+                    workId = request.id.toString(),
+                ),
+            )
+            workManager.enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, request)
+        }
+    }
+
+    suspend fun cancel(episodeId: Long) {
+        workManager.cancelUniqueWork(workName(episodeId))
+        delete(episodeId)
+    }
+
+    /** Removes the file (or partial file) and the download record. */
+    suspend fun delete(episodeId: Long) {
+        workManager.cancelUniqueWork(workName(episodeId))
+        withContext(Dispatchers.IO) {
+            val prefix = "$episodeId."
+            directory().listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { it.delete() }
+        }
+        dao.delete(episodeId)
+    }
+
+    suspend fun deleteAll(episodeIds: List<Long>) = episodeIds.forEach { delete(it) }
+
+    suspend fun deleteAllPlayed() = deleteAll(dao.playedCompleted())
+
+    /** Applies the auto-delete setting to played downloads. */
+    suspend fun cleanupPlayed(now: Long = System.currentTimeMillis()) {
+        val after = settings.current().autoDelete.afterMs ?: return
+        deleteAll(db.episodeDao().playedDownloadedBefore(now - after))
+    }
+
+    /** Called when episodes are marked played; handles "delete immediately". */
+    suspend fun onPlayed(episodeIds: List<Long>) {
+        if (settings.current().autoDelete == AutoDelete.IMMEDIATELY) deleteAll(episodeIds)
+    }
+
+    private fun extensionFor(e: EpisodeEntity): String {
+        val fromType = e.enclosureType?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        if (!fromType.isNullOrBlank()) return fromType
+        val path = e.enclosureUrl.substringBefore('?').substringAfterLast('/')
+        val ext = path.substringAfterLast('.', "").lowercase()
+        return ext.takeIf { it.length in 2..4 && it.all(Char::isLetterOrDigit) } ?: "mp3"
+    }
+
+    companion object {
+        const val TAG = "download"
+        fun workName(episodeId: Long) = "download-$episodeId"
+    }
+}
