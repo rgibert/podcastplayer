@@ -75,6 +75,7 @@ jobs:
           PODCAST_INDEX_KEY: ${{ secrets.PODCAST_INDEX_KEY }}
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           PODCAST_KEYSTORE_PASSWORD: ${{ secrets.PODCAST_KEYSTORE_PASSWORD }}
           PODCAST_KEY_ALIAS: ${{ secrets.PODCAST_KEY_ALIAS }}
           PODCAST_KEY_PASSWORD: ${{ secrets.PODCAST_KEY_PASSWORD }}

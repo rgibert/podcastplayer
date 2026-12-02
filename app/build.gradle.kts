@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.sentry.android.gradle)
 }
 
 val localProperties = Properties().apply {
@@ -34,6 +35,11 @@ val podcastIndexSecret = buildValue("podcastIndexSecret", "PODCAST_INDEX_SECRET"
 
 // Optional Sentry DSN. Sentry stays disabled when none is supplied.
 val sentryDsn = buildValue("sentryDsn", "SENTRY_DSN", "sentry.dsn")
+
+// Org auth token for uploading ProGuard/R8 mappings. Never commit it; CI reads
+// it from the SENTRY_AUTH_TOKEN secret. Without it, mappings aren't uploaded.
+val sentryAuthToken = providers.environmentVariable("SENTRY_AUTH_TOKEN").orNull
+    ?: localProperties.getProperty("sentry.authToken")
 
 val releaseKeystorePath = providers.environmentVariable("PODCAST_KEYSTORE_FILE").orNull
 
@@ -179,4 +185,24 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+// The Sentry Gradle plugin is used only to upload ProGuard/R8 mappings so
+// release stack traces are readable. The SDK and its integrations are declared
+// above and initialised manually, so auto-install and bytecode instrumentation
+// stay off.
+sentry {
+    org.set("gibert")
+    projectName.set("podcastplayer")
+    authToken.set(sentryAuthToken)
+    includeProguardMapping.set(true)
+    autoUploadProguardMapping.set(!sentryAuthToken.isNullOrBlank())
+    autoInstallation {
+        enabled.set(false)
+    }
+    tracingInstrumentation {
+        enabled.set(false)
+    }
+    includeSourceContext.set(false)
+    telemetry.set(false)
 }
