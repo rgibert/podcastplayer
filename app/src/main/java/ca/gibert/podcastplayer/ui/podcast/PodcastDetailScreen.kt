@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -83,7 +86,11 @@ fun PodcastDetailScreen(
     var showSettings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
-    var showArchived by remember { mutableStateOf(false) }
+    // Persisted per podcast so the choice survives leaving the screen.
+    val showArchived = settings.showArchived
+    fun setShowArchived(show: Boolean) {
+        scope.launch { c.podcasts.updateSettings(settings.copy(showArchived = show)) }
+    }
 
     val visible = remember(episodes, showArchived) { episodes.filter { showArchived || !it.episode.archived } }
     val archivedCount = remember(episodes) { episodes.count { it.episode.archived } }
@@ -98,6 +105,17 @@ fun PodcastDetailScreen(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (showArchived) "Hide archived" else "Show archived") },
+                        leadingIcon = {
+                            Icon(if (showArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, contentDescription = null)
+                        },
+                        enabled = archivedCount > 0 || showArchived,
+                        onClick = {
+                            menu = false
+                            setShowArchived(!showArchived)
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text("Mark all played") },
                         onClick = {
@@ -143,16 +161,20 @@ fun PodcastDetailScreen(
                 showArtwork = false,
                 header = {
                     item(key = "header") { podcast?.let { PodcastHeader(it, episodes.size) } }
-                },
-                footer = {
                     if (archivedCount > 0) {
-                        item(key = "archived") {
-                            TextButton(
-                                onClick = { showArchived = !showArchived },
-                                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                            ) {
-                                Text(if (showArchived) "Hide archived" else "Show archived ($archivedCount)")
-                            }
+                        item(key = "archived-toggle") {
+                            ArchivedToggleRow(archivedCount, showArchived) { setShowArchived(!showArchived) }
+                        }
+                    }
+                    if (visible.isEmpty() && archivedCount > 0) {
+                        item(key = "all-archived") {
+                            Text(
+                                "All episodes are archived",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            )
                         }
                     }
                 },
@@ -183,6 +205,24 @@ fun PodcastDetailScreen(
             dismissButton = { TextButton(onClick = { confirmUnsubscribe = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** Sits just under the header so the toggle is reachable without scrolling the whole list. */
+@Composable
+private fun ArchivedToggleRow(archivedCount: Int, showArchived: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$archivedCount archived",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onToggle) { Text(if (showArchived) "Hide archived" else "Show archived") }
+    }
+    HorizontalDivider()
 }
 
 @Composable

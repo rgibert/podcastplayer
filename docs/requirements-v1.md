@@ -45,7 +45,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 
 ### 3.2 Library
 - **FR-7** Podcasts tab: grid of subscribed shows, with an unplayed-count badge. Sort by name, date added, or latest episode.
-- **FR-8** Podcast detail: header with artwork-tinted background, description, settings cog, episode list.
+- **FR-8** Podcast detail: header with artwork-tinted background, description, settings cog, episode list. Archived episodes are hidden by default; a "Show/Hide archived" toggle (under the header and in the overflow menu) reveals them, remembered per podcast.
 - **FR-9** Episode states: unplayed, in progress (progress bar), played, archived.
 - **FR-10** Episode actions: play, add to Up Next (top or bottom), download or delete download, mark played/unplayed, archive. Long-press for multi-select.
 - **FR-11** Swipe actions on episode rows. Each direction is configurable: play next / play last / archive / download / nothing.
@@ -127,7 +127,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 
 **Podcast**: id, feedUrl (unique), title, author, description, artworkUrl, website, subscribedAt, lastRefreshedAt, etag, lastModified, latestEpisodeAt
 
-**PodcastSettings**: podcastId (PK/FK), effectsOverride, speed, trimSilence, volumeBoost, skipIntroSec, skipOutroSec, autoDownload, autoAddToQueue (OFF/TOP/BOTTOM), notifyNewEpisodes, episodeSort
+**PodcastSettings**: podcastId (PK/FK), effectsOverride, speed, trimSilence, volumeBoost, skipIntroSec, skipOutroSec, autoDownload, autoAddToQueue (OFF/TOP/BOTTOM), notifyNewEpisodes, episodeSort, showArchived
 
 **Episode**: id, podcastId (FK), guid, title, description (HTML), pubDate, durationSec, enclosureUrl, enclosureType, enclosureLength, imageUrl?, playedState (UNPLAYED/IN_PROGRESS/PLAYED), positionMs, lastPlayedAt, archived, playedAt?
 
