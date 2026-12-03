@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.media3.common.C
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -14,8 +15,11 @@ import ca.gibert.podcastplayer.data.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
@@ -47,6 +51,11 @@ class PlayerController(
 ) {
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /** User-facing playback error messages. Reported to Sentry by PlaybackService, not here. */
+    val errors: SharedFlow<String> = _errors.asSharedFlow()
 
     private var controller: MediaController? = null
     private val connectLock = Mutex()
@@ -126,6 +135,10 @@ class PlayerController(
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             sync(player)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _errors.tryEmit(PlaybackErrors.userMessage(error.errorCode))
         }
     }
 

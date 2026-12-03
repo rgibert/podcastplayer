@@ -45,6 +45,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import ca.gibert.podcastplayer.AppContainer
 import ca.gibert.podcastplayer.data.remote.PodcastIndexFeed
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EmptyState
 import ca.gibert.podcastplayer.ui.common.LocalContainer
@@ -77,6 +78,7 @@ class DiscoverViewModel(private val c: AppContainer) : ViewModel() {
             viewModelScope.launch {
                 runCatching { c.podcastIndex.trending() }
                     .onSuccess { list -> _state.update { it.copy(trending = list) } }
+                    .onFailure { ErrorReports.handled(it, "discover_trending") }
             }
         }
     }
@@ -108,6 +110,7 @@ class DiscoverViewModel(private val c: AppContainer) : ViewModel() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            ErrorReports.handled(e, "discover_search")
             _state.update { it.copy(loading = false, error = e.message ?: "Search failed") }
         }
     }

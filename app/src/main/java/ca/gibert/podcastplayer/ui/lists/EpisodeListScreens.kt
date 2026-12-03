@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.EmptyState
 import ca.gibert.podcastplayer.ui.common.EpisodeList
 import ca.gibert.podcastplayer.ui.common.Formats
@@ -42,7 +43,10 @@ fun NewReleasesScreen(snackbar: SnackbarHostState, onOpenEpisode: (Long) -> Unit
                 scope.launch {
                     refreshing = true
                     runCatching { c.podcasts.refreshAll(notify = false) }
-                        .onFailure { snackbar.showSnackbar("Refresh failed: ${it.message}") }
+                        .onFailure {
+                            ErrorReports.handled(it, "refresh_all", tags = mapOf("trigger" to "manual"))
+                            snackbar.showSnackbar("Refresh failed: ${it.message}")
+                        }
                     refreshing = false
                 }
             },

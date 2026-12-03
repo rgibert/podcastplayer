@@ -5,28 +5,43 @@ import java.io.InputStream
 
 data class OpmlEntry(val title: String?, val feedUrl: String)
 
+/**
+ * A parsed OPML file. [skipped] holds the raw `xmlUrl` of outlines that were dropped because
+ * the URL isn't a usable feed address, so callers can report them instead of losing them.
+ */
+data class OpmlDocument(val entries: List<OpmlEntry>, val skipped: List<String>)
+
 object Opml {
 
-    /** Returns every outline with an xmlUrl, de-duplicated, in document order. */
-    fun parse(input: InputStream, parser: XmlPullParser): List<OpmlEntry> {
+    /**
+     * Returns every outline with an xmlUrl, normalised to http(s) via [FeedUrls] and
+     * de-duplicated on the normalised URL, in document order.
+     */
+    fun parse(input: InputStream, parser: XmlPullParser): OpmlDocument {
         parser.setInput(input, null)
         val out = LinkedHashMap<String, OpmlEntry>()
+        val skipped = mutableListOf<String>()
         var sawOpml = false
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             if (parser.eventType != XmlPullParser.START_TAG) continue
             when (parser.name.lowercase()) {
                 "opml" -> sawOpml = true
                 "outline" -> {
-                    val url = attr(parser, "xmlUrl")?.trim()
-                    if (!url.isNullOrEmpty() && (url.startsWith("http://") || url.startsWith("https://"))) {
-                        val title = attr(parser, "title") ?: attr(parser, "text")
-                        out.putIfAbsent(url, OpmlEntry(title?.trim(), url))
+                    val raw = attr(parser, "xmlUrl")?.trim()
+                    if (!raw.isNullOrEmpty()) {
+                        val url = FeedUrls.normalize(raw)
+                        if (url == null) {
+                            skipped += raw
+                        } else {
+                            val title = attr(parser, "title") ?: attr(parser, "text")
+                            out.putIfAbsent(url, OpmlEntry(title?.trim(), url))
+                        }
                     }
                 }
             }
         }
         if (!sawOpml) throw FeedParseException("Not an OPML file")
-        return out.values.toList()
+        return OpmlDocument(out.values.toList(), skipped)
     }
 
     private fun attr(p: XmlPullParser, name: String): String? {
