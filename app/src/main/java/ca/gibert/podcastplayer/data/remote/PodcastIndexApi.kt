@@ -25,6 +25,14 @@ data class PodcastIndexFeed(
 ) {
     val artworkUrl: String? get() = artwork?.takeIf { it.isNotBlank() } ?: image?.takeIf { it.isNotBlank() }
     val displayAuthor: String? get() = author?.takeIf { it.isNotBlank() } ?: ownerName?.takeIf { it.isNotBlank() }
+
+    fun toDiscovered() = DiscoveredPodcast(
+        id = "podcastindex:$id",
+        title = title,
+        feedUrl = url,
+        author = displayAuthor,
+        artworkUrl = artworkUrl,
+    )
 }
 
 @Serializable
@@ -48,10 +56,12 @@ class PodcastIndexApi(
     private val userAgent: String,
     private val baseUrl: HttpUrl = "https://api.podcastindex.org/api/1.0/".toHttpUrl(),
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
-) {
+) : PodcastDirectory {
+    override val displayName: String = "Podcast Index"
+
     val isConfigured: Boolean get() = apiKey.isNotBlank() && apiSecret.isNotBlank()
 
-    suspend fun search(term: String, max: Int = 40): List<PodcastIndexFeed> {
+    suspend fun searchFeeds(term: String, max: Int = 40): List<PodcastIndexFeed> {
         val url = baseUrl.newBuilder()
             .addPathSegments("search/byterm")
             .addQueryParameter("q", term)
@@ -61,7 +71,7 @@ class PodcastIndexApi(
             .filter { it.url.isNotBlank() }
     }
 
-    suspend fun trending(max: Int = 30, lang: String? = "en"): List<PodcastIndexFeed> {
+    suspend fun trendingFeeds(max: Int = 30, lang: String? = "en"): List<PodcastIndexFeed> {
         val url = baseUrl.newBuilder()
             .addPathSegments("podcasts/trending")
             .addQueryParameter("max", max.toString())
@@ -70,6 +80,10 @@ class PodcastIndexApi(
         return json.decodeFromString(FeedsResponse.serializer(), get(url)).feeds
             .filter { it.url.isNotBlank() }
     }
+
+    override suspend fun search(term: String): List<DiscoveredPodcast> = searchFeeds(term).map { it.toDiscovered() }
+
+    override suspend fun trending(): List<DiscoveredPodcast> = trendingFeeds().map { it.toDiscovered() }
 
     private suspend fun get(url: HttpUrl): String = withContext(Dispatchers.IO) {
         if (!isConfigured) throw PodcastIndexException("Podcast Index API key not configured")
