@@ -44,7 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import ca.gibert.podcastplayer.AppContainer
-import ca.gibert.podcastplayer.data.remote.PodcastIndexFeed
+import ca.gibert.podcastplayer.data.remote.DiscoveredPodcast
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EmptyState
@@ -62,23 +62,25 @@ import kotlinx.coroutines.launch
 data class DiscoverState(
     val query: String = "",
     val loading: Boolean = false,
-    val results: List<PodcastIndexFeed> = emptyList(),
-    val trending: List<PodcastIndexFeed> = emptyList(),
+    val results: List<DiscoveredPodcast> = emptyList(),
+    val trending: List<DiscoveredPodcast> = emptyList(),
     val error: String? = null,
-    val searchAvailable: Boolean = true,
 )
 
 class DiscoverViewModel(private val c: AppContainer) : ViewModel() {
-    private val _state = MutableStateFlow(DiscoverState(searchAvailable = c.podcastIndex.isConfigured))
+    private val _state = MutableStateFlow(DiscoverState())
     val state: StateFlow<DiscoverState> = _state.asStateFlow()
     private var searchJob: Job? = null
 
     init {
-        if (c.podcastIndex.isConfigured) {
-            viewModelScope.launch {
-                runCatching { c.podcastIndex.trending() }
-                    .onSuccess { list -> _state.update { it.copy(trending = list) } }
-                    .onFailure { ErrorReports.handled(it, "discover_trending") }
+        viewModelScope.launch {
+            try {
+                val list = c.directory.trending()
+                _state.update { it.copy(trending = list) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "discover_trending")
             }
         }
     }
@@ -105,7 +107,7 @@ class DiscoverViewModel(private val c: AppContainer) : ViewModel() {
     private suspend fun search(q: String) {
         _state.update { it.copy(loading = true, error = null) }
         try {
-            val results = c.podcastIndex.search(q.trim())
+            val results = c.directory.search(q.trim())
             _state.update { it.copy(results = results, loading = false) }
         } catch (e: CancellationException) {
             throw e
@@ -138,8 +140,7 @@ fun DiscoverScreen(onPreview: (feedUrl: String, title: String?) -> Unit) {
             OutlinedTextField(
                 value = state.query,
                 onValueChange = vm::onQuery,
-                enabled = state.searchAvailable,
-                placeholder = { Text(if (state.searchAvailable) "Search podcasts" else "Search unavailable in this build") },
+                placeholder = { Text("Search ${c.directory.displayName}") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
@@ -159,10 +160,6 @@ fun DiscoverScreen(onPreview: (feedUrl: String, title: String?) -> Unit) {
             val showingResults = state.query.isNotBlank()
             val list = if (showingResults) state.results else state.trending
             when {
-                !state.searchAvailable -> EmptyState(
-                    "Search isn't configured",
-                    "This build has no Podcast Index API key. You can still add podcasts by feed URL.",
-                ) { TextButton(onClick = { addUrl = true }) { Text("Add by URL") } }
                 state.error != null -> EmptyState("Search failed", state.error ?: "")
                 showingResults && list.isEmpty() && !state.loading -> EmptyState("No results", "Try a different search, or add the feed URL directly.")
                 else -> LazyColumn(Modifier.fillMaxSize()) {
@@ -175,8 +172,8 @@ fun DiscoverScreen(onPreview: (feedUrl: String, title: String?) -> Unit) {
                             )
                         }
                     }
-                    items(list, key = { it.id.toString() + it.url }) { feed ->
-                        SearchResultRow(feed) { onPreview(feed.url, feed.title) }
+                    items(list, key = { it.id + it.feedUrl }) { feed ->
+                        SearchResultRow(feed) { onPreview(feed.feedUrl, feed.title) }
                     }
                 }
             }
@@ -195,7 +192,7 @@ fun DiscoverScreen(onPreview: (feedUrl: String, title: String?) -> Unit) {
 }
 
 @Composable
-private fun SearchResultRow(feed: PodcastIndexFeed, onClick: () -> Unit) {
+private fun SearchResultRow(feed: DiscoveredPodcast, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -207,7 +204,7 @@ private fun SearchResultRow(feed: PodcastIndexFeed, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(feed.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            feed.displayAuthor?.let {
+            feed.author?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,

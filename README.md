@@ -43,7 +43,7 @@ Build-time values are all optional. For each one, the precedence is `-P` Gradle 
 | Sentry DSN | `sentryDsn` | `SENTRY_DSN` | `sentry.dsn` |
 | Sentry auth token (mapping upload) | — | `SENTRY_AUTH_TOKEN` | `sentry.authToken` |
 
-- Without Podcast Index credentials, search is disabled, but adding feeds by URL still works. Free keys are available at https://api.podcastindex.org.
+- Discovery uses Podcast Index when both credentials are set (free keys at https://api.podcastindex.org). Without them, search and trending fall back to Apple's keyless iTunes Search API, so discovery always works.
 - Without a DSN, Sentry is off.
 - With a Sentry auth token, release builds upload their ProGuard/R8 mapping to the `gibert/podcastplayer` Sentry project so crash stack traces are readable. Without a token, the upload is skipped.
 
@@ -60,7 +60,7 @@ Repository secrets:
 
 - `data/db`: Room entities and DAOs (podcasts, podcast settings, episodes, downloads, queue)
 - `data/feed`: streaming RSS parser, OPML, date/duration parsing, feed fetcher with conditional GETs
-- `data/remote`: Podcast Index client, used for discovery only
+- `data/remote`: `PodcastDirectory` with Podcast Index and Apple (iTunes Search) implementations, used for discovery only
 - `data/repo`: subscriptions, refresh/merge, episode actions, and the Up Next queue
 - `download`: download front end and the resumable `DownloadWorker`
 - `playback`: `PlaybackService` (Media3 session, effects, progress saving, queue advance), `PlayerController` (UI side), and `SleepTimer`

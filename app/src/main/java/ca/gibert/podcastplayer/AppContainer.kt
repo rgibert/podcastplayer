@@ -5,7 +5,10 @@ import android.util.Xml
 import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.feed.FeedFetcher
 import ca.gibert.podcastplayer.data.feed.RssParser
+import ca.gibert.podcastplayer.data.remote.ITunesSearchApi
+import ca.gibert.podcastplayer.data.remote.PodcastDirectory
 import ca.gibert.podcastplayer.data.remote.PodcastIndexApi
+import ca.gibert.podcastplayer.data.remote.selectDirectory
 import ca.gibert.podcastplayer.data.repo.FolderRepository
 import ca.gibert.podcastplayer.data.repo.PodcastRepository
 import ca.gibert.podcastplayer.data.repo.QueueRepository
@@ -73,12 +76,21 @@ class AppContainer(context: Context) {
 
     private val newXmlParser = { Xml.newPullParser() }
 
-    val podcastIndex = PodcastIndexApi(
-        client = httpClient,
-        json = json,
-        apiKey = BuildConfig.PODCAST_INDEX_KEY,
-        apiSecret = BuildConfig.PODCAST_INDEX_SECRET,
-        userAgent = userAgent,
+    /** Podcast Index when this build has its keys, otherwise Apple's keyless directory. */
+    val directory: PodcastDirectory = selectDirectory(
+        podcastIndex = PodcastIndexApi(
+            client = httpClient,
+            json = json,
+            apiKey = BuildConfig.PODCAST_INDEX_KEY,
+            apiSecret = BuildConfig.PODCAST_INDEX_SECRET,
+            userAgent = userAgent,
+        ),
+        itunes = ITunesSearchApi(
+            client = httpClient,
+            json = json,
+            userAgent = userAgent,
+            country = java.util.Locale.getDefault().country,
+        ),
     )
 
     val queue = QueueRepository(db)

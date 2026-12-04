@@ -39,6 +39,8 @@ class PodcastIndexApiTest {
         val results = api.search("show")
         assertEquals(1, results.size)
         assertEquals("https://s.example/a.jpg", results[0].artworkUrl)
+        assertEquals("https://s.example/feed", results[0].feedUrl)
+        assertEquals("A", results[0].author)
 
         val req = server.takeRequest()
         assertEquals("/api/1.0/search/byterm?q=show&max=40", req.path)

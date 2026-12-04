@@ -10,7 +10,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 |---|---|
 | Name | "Podcast Player" |
 | Platform | Android only (phone, portrait-first) |
-| Discovery | Podcast Index API |
+| Discovery | Podcast Index API when keys are configured; Apple iTunes Search API (keyless) otherwise |
 | Sync / accounts | None. Local only; OPML import/export is the only portability |
 | Scope | v1 features only (see §10 for deferred items) |
 | Downloader | Custom: WorkManager + OkHttp, with state in Room |
@@ -35,7 +35,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 ## 3. Functional requirements
 
 ### 3.1 Discovery & subscription
-- **FR-1** Search podcasts by term via Podcast Index (`/search/byterm`); show artwork, title, author. Trending (`/podcasts/trending`) shows while the search box is empty.
+- **FR-1** Search podcasts by term via Podcast Index (`/search/byterm`) or, when the build has no Podcast Index keys, Apple's iTunes Search API (`/search?media=podcast`); show artwork, title, author. Trending (Podcast Index `/podcasts/trending`, or Apple's top-podcasts chart for the device's country) shows while the search box is empty.
 - **FR-2** Podcast preview page: description, episode list (from feed), Subscribe button.
 - **FR-3** Add a podcast by pasting an RSS feed URL; validate and show an error on a bad feed.
 - **FR-4** Import subscriptions from an OPML file (Storage Access Framework picker).
@@ -125,7 +125,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 
 - Auth headers on every request: `User-Agent`, `X-Auth-Key`, `X-Auth-Date` (unix seconds), and `Authorization` = SHA-1(key + secret + date).
 - Endpoints for v1: `/search/byterm` and `/podcasts/trending`.
-- The app parses episodes from the RSS feed itself, which is the source of truth. Podcast Index is used for discovery only.
+- The app parses episodes from the RSS feed itself, which is the source of truth. The podcast directory (Podcast Index or Apple) is used for discovery only.
 
 ## 6. Data model (Room)
 
