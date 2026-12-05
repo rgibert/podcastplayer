@@ -270,6 +270,8 @@ class PlaybackService : MediaSessionService() {
                     container.podcasts.markPlayed(listOf(id))
                 } else if (positionMs > 0) {
                     dao.updateProgress(id, positionMs, PlayedState.IN_PROGRESS, System.currentTimeMillis())
+                    // Only stops are synced; the 10 s saves during playback would flood the server.
+                    if (!playing) container.syncRecorder.progress(id, positionMs, durationMs.takeIf { known })
                 }
             }
         }

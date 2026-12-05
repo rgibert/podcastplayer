@@ -21,6 +21,7 @@ import ca.gibert.podcastplayer.download.Downloads
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.notifications.NewEpisodeNotice
 import ca.gibert.podcastplayer.notifications.Notifier
+import ca.gibert.podcastplayer.sync.SyncRecorder
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CancellationException
@@ -52,6 +53,8 @@ class PodcastRepository(
     private val notifier: Notifier,
     private val settings: SettingsStore,
     private val newXmlParser: () -> XmlPullParser,
+    /** Records changes for the optional sync service; null when sync isn't wired (tests). */
+    private val syncRecorder: SyncRecorder? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val podcasts = db.podcastDao()
@@ -90,8 +93,11 @@ class PodcastRepository(
     private suspend fun fetchFresh(url: String): FetchResult.Fetched =
         fetcher.fetch(url) as? FetchResult.Fetched ?: throw java.io.IOException("Feed could not be loaded")
 
-    /** Subscribes (or returns the existing subscription). */
-    suspend fun subscribe(feedUrl: String, fallbackTitle: String? = null): Long {
+    /**
+     * Subscribes (or returns the existing subscription).
+     * [record] is false when the change came from the sync service, so it isn't echoed back.
+     */
+    suspend fun subscribe(feedUrl: String, fallbackTitle: String? = null, record: Boolean = true): Long {
         val url = normalizeUrl(feedUrl)
         podcasts.getByFeedUrl(url)?.let { return it.id }
         val fetched = fetchFresh(url)
@@ -116,13 +122,19 @@ class PodcastRepository(
             podcasts.upsertSettings(PodcastSettingsEntity(podcastId = id))
             episodes.insertAll(feed.episodes.dedupe().map { it.toEntity(id, now) })
             id
-        }
+        }.also { if (record) syncRecorder?.subscribed(url) }
     }
 
-    suspend fun unsubscribe(podcastId: Long) {
+    suspend fun unsubscribe(podcastId: Long, record: Boolean = true) {
+        val feedUrl = podcasts.get(podcastId)?.feedUrl
         downloads.deleteAll(episodes.idsForPodcast(podcastId))
         podcasts.delete(podcastId)
+        if (record && feedUrl != null) syncRecorder?.unsubscribed(feedUrl)
     }
+
+    /** The subscription for [feedUrl], matching either the URL as given or its normalised form. */
+    suspend fun findByFeedUrl(feedUrl: String): PodcastEntity? =
+        podcasts.getByFeedUrl(feedUrl) ?: podcasts.getByFeedUrl(normalizeUrl(feedUrl))
 
     suspend fun updateSettings(settings: PodcastSettingsEntity) = podcasts.upsertSettings(settings)
 
@@ -296,13 +308,18 @@ class PodcastRepository(
 
     // ---- Episode actions ----
 
-    suspend fun markPlayed(ids: List<Long>) {
-        episodes.markPlayed(ids, clock())
+    /** [at] is when it was played; sync passes the remote change's time and [record] = false. */
+    suspend fun markPlayed(ids: List<Long>, record: Boolean = true, at: Long = clock()) {
+        episodes.markPlayed(ids, at)
         queue.removeAll(ids)
         downloads.onPlayed(ids)
+        if (record) syncRecorder?.played(ids)
     }
 
-    suspend fun markUnplayed(ids: List<Long>) = episodes.markUnplayed(ids)
+    suspend fun markUnplayed(ids: List<Long>, record: Boolean = true, at: Long = clock()) {
+        episodes.markUnplayed(ids, at)
+        if (record) syncRecorder?.unplayed(ids)
+    }
 
     suspend fun archive(ids: List<Long>) {
         episodes.setArchived(ids, true)

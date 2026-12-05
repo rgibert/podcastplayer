@@ -1,8 +1,8 @@
 # Podcast Player
 
-An Android podcast player styled after Pocket Casts. Everything stays on the device: there's no account and no sync, and OPML import/export is the way to move subscriptions in or out.
+An Android podcast player styled after Pocket Casts. Everything stays on the device by default, with no account. Backup to a file and sync with a gPodder server or Nextcloud are optional.
 
-Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md).
+Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requirements-v2-sync.md`](docs/requirements-v2-sync.md).
 
 ## Features (v1)
 
@@ -24,6 +24,16 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md).
 - **Episode lists:** swipe actions, and long-press for multi-select.
 - **Theme:** dark-first, with light and follow-system options. Player and podcast headers take their tint from the artwork.
 - **Sentry:** error and performance monitoring, with two separate opt-out toggles in Profile → Privacy.
+
+## Backup & sync (optional, v2)
+
+Profile → Backup & sync. Both are off until set up.
+
+- **Backup file:** a JSON snapshot of subscriptions, folders, Up Next and each episode's progress, played and **archived** state. Pick any file location in the system picker (Google Drive, Nextcloud, a Syncthing folder, local storage); it's overwritten daily or on demand. Restore merges and never deletes.
+- **Sync:** subscriptions, progress and played/unplayed over the gPodder sync API, so it also works with AntennaPod, Kasts and gPodder.
+  - *gPodder server:* gpodder.net (free account) or a self-hosted [oPodSync](https://github.com/kd2org/opodsync), goPodder, gpodder2go or rpodder.
+  - *Nextcloud:* needs the [GPodder Sync](https://apps.nextcloud.com/apps/gpoddersync) app; sign-in uses Nextcloud's browser login, so the app only ever holds an app password.
+  - Archived state isn't part of the gPodder protocol, so it travels in the backup file only.
 
 ## Build
 
@@ -65,6 +75,8 @@ Repository secrets:
 - `download`: download front end and the resumable `DownloadWorker`
 - `playback`: `PlaybackService` (Media3 session, effects, progress saving, queue advance), `PlayerController` (UI side), and `SleepTimer`
 - `work`: periodic `RefreshWorker`
+- `backup`: backup file format (`BackupCodec`), `BackupManager` (snapshot/restore) and the daily `BackupWorker`
+- `sync`: gPodder/Nextcloud client, the outbox `SyncRecorder`, `SyncEngine` (one sync run) and `SyncWorker`
 - `ui`: Compose screens
 
 Dependencies are hand-wired in `AppContainer`, the same pattern tvtracker uses.

@@ -193,3 +193,32 @@ data class PodcastFolderEntity(
     @PrimaryKey val podcastId: Long,
     val folderId: Long,
 )
+
+/** gPodder episode actions this app sends. Other actions (download, delete) are ignored on receipt. */
+enum class SyncAction { PLAY, NEW }
+
+/**
+ * A local episode change waiting to be uploaded to the sync service. Keyed by feed and
+ * enclosure URL (the gPodder identity of an episode), so only the latest change per episode
+ * is kept, and the row outlives the episode if it is unsubscribed before the upload.
+ */
+@Entity(tableName = "sync_episode_actions", primaryKeys = ["podcastUrl", "episodeUrl"])
+data class PendingEpisodeAction(
+    val podcastUrl: String,
+    val episodeUrl: String,
+    val guid: String?,
+    val action: SyncAction,
+    /** Epoch millis of the local change. */
+    val timestamp: Long,
+    val startedSec: Long? = null,
+    val positionSec: Long? = null,
+    val totalSec: Long? = null,
+)
+
+/** A local subscribe/unsubscribe waiting to be uploaded; latest change per feed wins. */
+@Entity(tableName = "sync_subscription_changes")
+data class PendingSubscriptionChange(
+    @PrimaryKey val feedUrl: String,
+    val subscribed: Boolean,
+    val timestamp: Long,
+)

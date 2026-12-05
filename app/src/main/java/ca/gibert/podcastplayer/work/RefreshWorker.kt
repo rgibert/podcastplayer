@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import ca.gibert.podcastplayer.PodcastPlayerApp
+import ca.gibert.podcastplayer.sync.SyncWorker
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
@@ -20,6 +21,17 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val container = (applicationContext as PodcastPlayerApp).container
         return try {
             container.podcasts.refreshAll(notify = true)
+            // Sync after the refresh, so remote actions can match the episodes it just added.
+            if (container.syncPrefs.isSyncEnabled) {
+                try {
+                    container.syncEngine.runIfConfigured()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Already reported by SyncEngine; retry the sync on its own rather than the whole refresh.
+                    SyncWorker.enqueue(applicationContext, SyncWorker.DEBOUNCE_SEC)
+                }
+            }
             Result.success()
         } catch (e: CancellationException) {
             throw e

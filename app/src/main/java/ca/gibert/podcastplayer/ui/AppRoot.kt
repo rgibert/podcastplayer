@@ -62,6 +62,7 @@ import ca.gibert.podcastplayer.ui.podcast.PodcastDetailScreen
 import ca.gibert.podcastplayer.ui.podcasts.FolderEditScreen
 import ca.gibert.podcastplayer.ui.podcasts.FolderScreen
 import ca.gibert.podcastplayer.ui.podcasts.PodcastsScreen
+import ca.gibert.podcastplayer.ui.settings.BackupSyncScreen
 import ca.gibert.podcastplayer.ui.settings.SettingsScreen
 import io.sentry.compose.withSentryObservableEffect
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +78,7 @@ private object Routes {
     const val UP_NEXT = "upnext"
     const val IN_PROGRESS = "inprogress"
     const val DOWNLOADS = "downloads"
+    const val BACKUP_SYNC = "backupsync"
     const val FOLDER = "folder/{id}"
     const val FOLDER_EDIT = "folderedit?id={id}&podcast={podcast}"
 
@@ -198,6 +200,7 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                         onInProgress = { nav.navigate(Routes.IN_PROGRESS) },
                         onDownloads = { nav.navigate(Routes.DOWNLOADS) },
                         onUpNext = { nav.navigate(Routes.UP_NEXT) },
+                        onBackupSync = { nav.navigate(Routes.BACKUP_SYNC) },
                     )
                 }
                 composable(Routes.PODCAST, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -244,6 +247,9 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                 }
                 composable(Routes.IN_PROGRESS) {
                     InProgressScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+                }
+                composable(Routes.BACKUP_SYNC) {
+                    BackupSyncScreen(snackbar, onBack = { nav.popBackStack() })
                 }
                 composable(Routes.DOWNLOADS) {
                     DownloadsScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })

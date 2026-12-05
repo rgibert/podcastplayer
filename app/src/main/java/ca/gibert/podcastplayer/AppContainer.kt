@@ -2,6 +2,7 @@ package ca.gibert.podcastplayer
 
 import android.content.Context
 import android.util.Xml
+import ca.gibert.podcastplayer.backup.BackupManager
 import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.feed.FeedFetcher
 import ca.gibert.podcastplayer.data.feed.RssParser
@@ -19,6 +20,12 @@ import ca.gibert.podcastplayer.notifications.Notifier
 import ca.gibert.podcastplayer.playback.MediaItemFactory
 import ca.gibert.podcastplayer.playback.PlayerController
 import ca.gibert.podcastplayer.playback.SleepTimer
+import ca.gibert.podcastplayer.sync.GpodderClient
+import ca.gibert.podcastplayer.sync.NextcloudLoginFlow
+import ca.gibert.podcastplayer.sync.SyncEngine
+import ca.gibert.podcastplayer.sync.SyncPrefs
+import ca.gibert.podcastplayer.sync.SyncRecorder
+import ca.gibert.podcastplayer.sync.SyncWorker
 import io.sentry.okhttp.SentryOkHttpInterceptor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,10 +76,21 @@ class AppContainer(context: Context) {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    /** No HTTP cache: sync responses are per-user and must always be fresh. */
+    val syncClient: OkHttpClient = httpClient.newBuilder().cache(null).build()
+
     val db = AppDatabase.create(appContext)
     val settings = SettingsStore(appContext)
     val privacy = PrivacyPrefs(appContext)
     val notifier = Notifier(appContext)
+    val syncPrefs = SyncPrefs(appContext)
+
+    /** Local changes go to the sync outbox (when sync is on) and schedule a debounced upload. */
+    val syncRecorder = SyncRecorder(
+        db = db,
+        isEnabled = { syncPrefs.isSyncEnabled },
+        onRecorded = { SyncWorker.enqueue(appContext, SyncWorker.DEBOUNCE_SEC) },
+    )
 
     private val newXmlParser = { Xml.newPullParser() }
 
@@ -104,7 +122,18 @@ class AppContainer(context: Context) {
         notifier = notifier,
         settings = settings,
         newXmlParser = newXmlParser,
+        syncRecorder = syncRecorder,
     )
+
+    val syncEngine = SyncEngine(
+        db = db,
+        prefs = syncPrefs,
+        podcasts = podcasts,
+        settings = settings,
+        serviceFor = { GpodderClient(syncClient, json, it) },
+    )
+    val nextcloudLogin = NextcloudLoginFlow(syncClient, json)
+    val backup = BackupManager(appContext, db, podcasts, queue, syncPrefs)
 
     val folders = FolderRepository(db)
 

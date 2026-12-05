@@ -40,6 +40,7 @@ import ca.gibert.podcastplayer.data.settings.LibraryGridSize
 import ca.gibert.podcastplayer.data.settings.SwipeAction
 import ca.gibert.podcastplayer.data.settings.ThemeMode
 import ca.gibert.podcastplayer.monitoring.ErrorReports
+import ca.gibert.podcastplayer.sync.SyncProviderType
 import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
@@ -56,6 +57,7 @@ fun SettingsScreen(
     onInProgress: () -> Unit,
     onDownloads: () -> Unit,
     onUpNext: () -> Unit,
+    onBackupSync: () -> Unit,
 ) {
     val c = LocalContainer.current
     val context = LocalContext.current
@@ -67,6 +69,15 @@ fun SettingsScreen(
     var importing by remember { mutableStateOf<String?>(null) }
     var showLicences by remember { mutableStateOf(false) }
     var importProblems by remember { mutableStateOf<OpmlImportResult?>(null) }
+    val syncStatus by c.syncPrefs.status.collectAsStateWithLifecycle()
+    val backupSyncSummary = listOfNotNull(
+        if (syncStatus.backupUri != null) "Backup file set" else null,
+        when (syncStatus.provider) {
+            SyncProviderType.NONE -> null
+            SyncProviderType.GPODDER -> "Syncing with gPodder"
+            SyncProviderType.NEXTCLOUD -> "Syncing with Nextcloud"
+        },
+    ).joinToString(" · ").ifEmpty { "Back up progress to a file, or sync it with gPodder or Nextcloud" }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         scope.launch { c.settings.update(transform) }
@@ -249,6 +260,7 @@ fun SettingsScreen(
             }
 
             SectionTitle("Data")
+            ClickRow("Backup & sync", subtitle = backupSyncSummary, onClick = onBackupSync)
             ClickRow("Import OPML", subtitle = importing ?: "Subscribe to podcasts from another app") {
                 if (importing == null) importLauncher.launch(arrayOf("*/*"))
             }
