@@ -119,7 +119,10 @@ class GpodderClient(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        /** Accepts `example.com`, `https://example.com/`, `https://example.com/sub/`. Adds https:// when missing. */
+        /**
+         * Accepts `example.com`, `https://example.com/`, `https://example.com/sub/`, `http://192.168.1.10:8080`.
+         * Adds https:// when no scheme is given; plain http:// is kept when typed explicitly.
+         */
         fun normalizeServerUrl(raw: String): HttpUrl? {
             val trimmed = raw.trim().trimEnd('/')
             if (trimmed.isEmpty()) return null

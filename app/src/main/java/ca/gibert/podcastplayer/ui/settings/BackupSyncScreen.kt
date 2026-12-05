@@ -340,6 +340,14 @@ private fun SignInDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (GpodderClient.normalizeServerUrl(server)?.isHttps == false) {
+                    Text(
+                        "This address uses plain HTTP, so your password and listening history are sent " +
+                            "unencrypted. Only use it on a network you trust.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 if (manual) {
                     OutlinedTextField(
                         value = user,

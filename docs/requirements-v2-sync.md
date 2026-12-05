@@ -40,6 +40,7 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
 - **SY-1** Settings › Backup & sync › "Sync service": None (default) / gPodder server / Nextcloud.
 - **SY-2** gPodder server: server URL (default `https://gpodder.net`), username, password. Works with gpodder.net, oPodSync, goPodder, gpodder2go, rpodder and other implementations of the gPodder API v2. HTTP Basic auth on each request. The app registers a device id (`podcastplayer-<random>`, stored) on first sync.
 - **SY-3** Nextcloud: server URL, then sign-in with **Nextcloud Login Flow v2** (opens the browser, polls for an app password). Manual username + app password is the fallback. Uses the GPodder Sync app endpoints under `/index.php/apps/gpoddersync/`.
+- **SY-3a** Plain `http://` server addresses are allowed (for self-hosted servers on a home network without a reverse proxy). The sign-in dialog warns that the password and listening history are sent unencrypted. A typed address without a scheme defaults to `https://`. Because Android's cleartext policy is app-wide, `http://` feeds and episode files also load.
 - **SY-4** "Test connection" verifies credentials before saving. "Sign out" clears credentials, sync timestamps and the outbox.
 
 ### 3.2 What syncs
