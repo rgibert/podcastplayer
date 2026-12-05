@@ -1,6 +1,6 @@
 # Podcast Player
 
-An Android podcast player styled after Pocket Casts. Everything stays on the device by default, with no account. Backup to a file and sync with a gPodder server or Nextcloud are optional.
+An Android podcast player. Everything stays on the device by default, with no account. Backup to a file and sync with a gPodder server or Nextcloud are optional.
 
 Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requirements-v2-sync.md`](docs/requirements-v2-sync.md).
 
