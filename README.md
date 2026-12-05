@@ -4,7 +4,7 @@ An Android podcast player. Everything stays on the device by default, with no ac
 
 Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requirements-v2-sync.md`](docs/requirements-v2-sync.md).
 
-## Features (v1)
+## Features
 
 - **Discover:** Podcast Index search and trending, adding a feed by URL, and a preview before subscribing.
 - **Library:** podcast grid with unplayed badges and three sort orders, colour-coded folders to group shows, plus New Releases (last 14 days), In Progress and Downloads views.
@@ -25,7 +25,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 - **Theme:** dark-first, with light and follow-system options. Player and podcast headers take their tint from the artwork.
 - **Sentry:** error and performance monitoring, with two separate opt-out toggles in Profile → Privacy.
 
-## Backup & sync (optional, v2)
+## Backup & sync (optional)
 
 Profile → Backup & sync. Both are off until set up.
 
