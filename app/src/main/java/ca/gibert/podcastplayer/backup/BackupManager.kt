@@ -1,0 +1,223 @@
+package ca.gibert.podcastplayer.backup
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.room.withTransaction
+import ca.gibert.podcastplayer.data.db.AppDatabase
+import ca.gibert.podcastplayer.data.db.EpisodeEntity
+import ca.gibert.podcastplayer.data.db.FolderEntity
+import ca.gibert.podcastplayer.data.db.PlayedState
+import ca.gibert.podcastplayer.data.db.PodcastFolderEntity
+import ca.gibert.podcastplayer.data.repo.PodcastRepository
+import ca.gibert.podcastplayer.data.repo.QueueRepository
+import ca.gibert.podcastplayer.monitoring.ErrorReports
+import ca.gibert.podcastplayer.sync.SyncPrefs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+
+data class RestoreFailure(val feedUrl: String, val title: String?, val reason: String)
+
+data class RestoreResult(
+    val subscribed: Int,
+    val episodesUpdated: Int,
+    val failed: List<RestoreFailure>,
+)
+
+/**
+ * Phase A backup: a JSON snapshot of subscriptions, folders, episode state (archived
+ * included) and Up Next, written to a file the user picked with the system file picker.
+ */
+class BackupManager(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val podcasts: PodcastRepository,
+    private val queue: QueueRepository,
+    private val prefs: SyncPrefs,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val writeLock = Mutex()
+
+    suspend fun snapshot(): BackupFile {
+        val podcastDao = db.podcastDao()
+        val all = podcastDao.getAll()
+        val feedById = all.associate { it.id to it.feedUrl }
+        val folderMembers = db.folderDao().allMemberships().groupBy({ it.folderId }, { feedById[it.podcastId] })
+        val touched = db.episodeDao().touched()
+        val queued = db.queueDao().getAll()
+        val queuedEpisodes = db.episodeDao().getAll(queued.map { it.episodeId }).associateBy { it.id }
+
+        return BackupFile(
+            createdAt = Instant.ofEpochMilli(clock()).toString(),
+            subscriptions = all.sortedBy { it.title.lowercase() }.map { p ->
+                BackupPodcast(
+                    feedUrl = p.feedUrl,
+                    title = p.title,
+                    subscribedAt = p.subscribedAt,
+                    settings = podcastDao.getSettings(p.id)?.let(BackupPodcastSettings::from),
+                )
+            },
+            folders = db.folderDao().getAll().map { f ->
+                BackupFolder(f.name, f.color, folderMembers[f.id].orEmpty().filterNotNull())
+            },
+            episodes = touched.mapNotNull { e -> feedById[e.podcastId]?.let { BackupEpisode.from(e, it) } },
+            upNext = queued.mapNotNull { q ->
+                val e = queuedEpisodes[q.episodeId] ?: return@mapNotNull null
+                val feed = feedById[e.podcastId] ?: return@mapNotNull null
+                BackupEpisodeRef(feed, e.guid, e.enclosureUrl)
+            },
+        )
+    }
+
+    /** Writes a backup to the chosen file, if one is set. Records success or the error for the settings screen. */
+    suspend fun backupNow(): Boolean {
+        val uri = prefs.backupUri?.let(Uri::parse) ?: return false
+        return writeLock.withLock {
+            try {
+                write(uri)
+                prefs.recordBackup(clock(), null)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "backup", network = false)
+                prefs.recordBackup(clock(), userMessage(e))
+                throw e
+            }
+        }
+    }
+
+    private suspend fun write(uri: Uri) {
+        val text = BackupCodec.encode(snapshot())
+        withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            // "wt" truncates, so a smaller backup doesn't leave the tail of an older one behind.
+            // Some providers only accept "w" (which they treat as a full rewrite).
+            val out = try {
+                resolver.openOutputStream(uri, "wt")
+            } catch (e: IllegalArgumentException) {
+                resolver.openOutputStream(uri, "w")
+            } catch (e: java.io.FileNotFoundException) {
+                if (e.message?.contains("mode", ignoreCase = true) == true) resolver.openOutputStream(uri, "w") else throw e
+            }
+            out?.use { it.write(text.toByteArray()) } ?: error("Couldn't open the backup file")
+        }
+    }
+
+    /** Display name of the chosen backup file, for the settings screen. */
+    suspend fun backupFileName(): String? {
+        val uri = prefs.backupUri?.let(Uri::parse) ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: uri.lastPathSegment
+        }
+    }
+
+    /**
+     * Merges a backup into the library; nothing local is deleted. Missing subscriptions are
+     * subscribed (and synced, if sync is on); episode state is restored without being synced,
+     * so an old backup can't overwrite newer progress on the server.
+     */
+    suspend fun restore(input: InputStream, onProgress: (Int, Int) -> Unit = { _, _ -> }): RestoreResult {
+        val file = withContext(Dispatchers.IO) { BackupCodec.decode(input.bufferedReader().readText()) }
+
+        // 1. Subscriptions.
+        val missing = file.subscriptions.filter { podcasts.findByFeedUrl(it.feedUrl) == null }
+        val done = AtomicInteger(0)
+        onProgress(0, missing.size)
+        val gate = Semaphore(4)
+        val failures = coroutineScope {
+            missing.map { p ->
+                async {
+                    gate.withPermit {
+                        try {
+                            val id = podcasts.subscribe(p.feedUrl, p.title.ifBlank { null })
+                            p.settings?.let { db.podcastDao().upsertSettings(it.toEntity(id)) }
+                            null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ErrorReports.handled(e, "backup_restore", url = p.feedUrl)
+                            RestoreFailure(p.feedUrl, p.title.ifBlank { null }, e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            onProgress(done.incrementAndGet(), missing.size)
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        // 2. Episode state, folders and Up Next, against what is now subscribed.
+        val podcastIds = HashMap<String, Long?>()
+        suspend fun podcastId(feedUrl: String): Long? =
+            podcastIds.getOrPut(feedUrl) { podcasts.findByFeedUrl(feedUrl)?.id }
+
+        suspend fun find(feedUrl: String, guid: String, enclosureUrl: String): EpisodeEntity? {
+            val pid = podcastId(feedUrl) ?: return null
+            return db.episodeDao().byGuid(pid, guid)
+                ?: enclosureUrl.takeIf { it.isNotBlank() }?.let { db.episodeDao().byEnclosure(pid, it) }
+        }
+
+        var updated = 0
+        db.withTransaction {
+            for (b in file.episodes) {
+                val local = find(b.feedUrl, b.guid, b.enclosureUrl) ?: continue
+                val takeState = BackupCodec.backupWins(local, b)
+                val archived = local.archived || b.archived
+                if (!takeState && archived == local.archived) continue
+                if (takeState) {
+                    db.episodeDao().restoreState(
+                        id = local.id,
+                        state = b.playedState,
+                        positionMs = if (b.playedState == PlayedState.IN_PROGRESS) b.positionMs else 0,
+                        lastPlayedAt = b.lastPlayedAt,
+                        playedAt = b.playedAt,
+                        archived = archived,
+                    )
+                } else {
+                    db.episodeDao().setArchived(listOf(local.id), true)
+                }
+                updated++
+            }
+
+            val folderDao = db.folderDao()
+            for (f in file.folders) {
+                val members = f.feedUrls.mapNotNull { podcastId(it) }
+                if (members.isEmpty()) continue
+                val folderId = folderDao.byName(f.name)?.id
+                    ?: folderDao.insert(FolderEntity(name = f.name, color = f.color, createdAt = clock()))
+                folderDao.setMemberships(members.map { PodcastFolderEntity(it, folderId) })
+            }
+        }
+
+        val alreadyQueued = db.queueDao().getAll().map { it.episodeId }.toHashSet()
+        val toQueue = file.upNext.mapNotNull { find(it.feedUrl, it.guid, it.enclosureUrl)?.id }
+            .filter { it !in alreadyQueued }
+            .distinct()
+        if (toQueue.isNotEmpty()) queue.playLast(toQueue)
+
+        return RestoreResult(subscribed = missing.size - failures.size, episodesUpdated = updated, failed = failures)
+    }
+
+    companion object {
+        fun userMessage(e: Throwable): String = when (e) {
+            is SecurityException -> "No longer allowed to write the backup file. Choose it again."
+            is java.io.FileNotFoundException -> "The backup file was moved or deleted. Choose it again."
+            else -> e.message ?: e.javaClass.simpleName
+        }
+    }
+}

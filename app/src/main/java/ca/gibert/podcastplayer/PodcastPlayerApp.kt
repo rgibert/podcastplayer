@@ -1,7 +1,9 @@
 package ca.gibert.podcastplayer
 
 import android.app.Application
+import ca.gibert.podcastplayer.backup.BackupWorker
 import ca.gibert.podcastplayer.data.settings.PrivacyPrefs
+import ca.gibert.podcastplayer.sync.SyncWorker
 import ca.gibert.podcastplayer.work.RefreshWorker
 import io.sentry.android.core.SentryAndroid
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -26,6 +28,17 @@ class PodcastPlayerApp : Application() {
                 .distinctUntilChanged()
                 .collect { RefreshWorker.schedule(this@PodcastPlayerApp, it) }
         }
+
+        // Daily backup runs only while a file is chosen and auto-backup is on.
+        container.appScope.launch {
+            container.syncPrefs.status
+                .map { it.autoBackup && it.backupUri != null }
+                .distinctUntilChanged()
+                .collect { BackupWorker.schedule(this@PodcastPlayerApp, it) }
+        }
+
+        // Pick up changes made on other devices since the app was last open.
+        if (container.syncPrefs.isSyncEnabled) SyncWorker.enqueue(this)
     }
 
     /**

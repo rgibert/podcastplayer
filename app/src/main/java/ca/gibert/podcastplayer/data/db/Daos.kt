@@ -142,8 +142,35 @@ interface EpisodeDao {
     @Query("UPDATE episodes SET playedState = 'PLAYED', positionMs = 0, playedAt = :now WHERE id IN (:ids)")
     suspend fun markPlayed(ids: List<Long>, now: Long)
 
-    @Query("UPDATE episodes SET playedState = 'UNPLAYED', positionMs = 0, playedAt = NULL WHERE id IN (:ids)")
-    suspend fun markUnplayed(ids: List<Long>)
+    /** [now] becomes lastPlayedAt so sync can tell which side changed the episode last. */
+    @Query("UPDATE episodes SET playedState = 'UNPLAYED', positionMs = 0, playedAt = NULL, lastPlayedAt = :now WHERE id IN (:ids)")
+    suspend fun markUnplayed(ids: List<Long>, now: Long)
+
+    @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND guid = :guid")
+    suspend fun byGuid(podcastId: Long, guid: String): EpisodeEntity?
+
+    @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND enclosureUrl = :url LIMIT 1")
+    suspend fun byEnclosure(podcastId: Long, url: String): EpisodeEntity?
+
+    /** Episodes whose state differs from a fresh, untouched episode (for backup and the first sync). */
+    @Query("SELECT * FROM episodes WHERE playedState != 'UNPLAYED' OR archived = 1 OR positionMs > 0")
+    suspend fun touched(): List<EpisodeEntity>
+
+    @Query(
+        """
+        UPDATE episodes SET playedState = :state, positionMs = :positionMs, lastPlayedAt = :lastPlayedAt,
+            playedAt = :playedAt, archived = :archived
+        WHERE id = :id
+        """,
+    )
+    suspend fun restoreState(
+        id: Long,
+        state: PlayedState,
+        positionMs: Long,
+        lastPlayedAt: Long?,
+        playedAt: Long?,
+        archived: Boolean,
+    )
 
     @Query("UPDATE episodes SET archived = :archived WHERE id IN (:ids)")
     suspend fun setArchived(ids: List<Long>, archived: Boolean)
@@ -250,4 +277,44 @@ interface FolderDao {
 
     @Query("DELETE FROM podcast_folders WHERE podcastId IN (:podcastIds)")
     suspend fun removeMemberships(podcastIds: List<Long>)
+
+    @Query("SELECT * FROM folders")
+    suspend fun getAll(): List<FolderEntity>
+
+    @Query("SELECT * FROM podcast_folders")
+    suspend fun allMemberships(): List<PodcastFolderEntity>
+
+    @Query("SELECT * FROM folders WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun byName(name: String): FolderEntity?
+}
+
+@Dao
+interface SyncDao {
+    @Upsert
+    suspend fun upsertAction(action: PendingEpisodeAction)
+
+    @Query("SELECT * FROM sync_episode_actions ORDER BY timestamp")
+    suspend fun pendingActions(): List<PendingEpisodeAction>
+
+    @Query("SELECT * FROM sync_episode_actions WHERE podcastUrl = :podcastUrl AND episodeUrl = :episodeUrl")
+    suspend fun pendingAction(podcastUrl: String, episodeUrl: String): PendingEpisodeAction?
+
+    /** Removes an uploaded action, unless a newer change replaced it while the upload ran. */
+    @Query("DELETE FROM sync_episode_actions WHERE podcastUrl = :podcastUrl AND episodeUrl = :episodeUrl AND timestamp <= :uploadedTimestamp")
+    suspend fun deleteAction(podcastUrl: String, episodeUrl: String, uploadedTimestamp: Long)
+
+    @Upsert
+    suspend fun upsertSubscriptionChange(change: PendingSubscriptionChange)
+
+    @Query("SELECT * FROM sync_subscription_changes ORDER BY timestamp")
+    suspend fun pendingSubscriptionChanges(): List<PendingSubscriptionChange>
+
+    @Query("DELETE FROM sync_subscription_changes WHERE feedUrl = :feedUrl AND timestamp <= :uploadedTimestamp")
+    suspend fun deleteSubscriptionChange(feedUrl: String, uploadedTimestamp: Long)
+
+    @Query("DELETE FROM sync_episode_actions")
+    suspend fun clearActions()
+
+    @Query("DELETE FROM sync_subscription_changes")
+    suspend fun clearSubscriptionChanges()
 }

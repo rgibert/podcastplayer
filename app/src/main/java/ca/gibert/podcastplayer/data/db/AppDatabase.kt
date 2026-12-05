@@ -19,8 +19,10 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         QueueItemEntity::class,
         FolderEntity::class,
         PodcastFolderEntity::class,
+        PendingEpisodeAction::class,
+        PendingSubscriptionChange::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,6 +31,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun queueDao(): QueueDao
     abstract fun folderDao(): FolderDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         /** v2: per-podcast "show archived episodes" toggle. */
@@ -58,9 +61,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v4: outbox tables for the optional gPodder sync. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_episode_actions` (" +
+                        "`podcastUrl` TEXT NOT NULL, `episodeUrl` TEXT NOT NULL, `guid` TEXT, " +
+                        "`action` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `startedSec` INTEGER, " +
+                        "`positionSec` INTEGER, `totalSec` INTEGER, PRIMARY KEY(`podcastUrl`, `episodeUrl`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sync_subscription_changes` (" +
+                        "`feedUrl` TEXT NOT NULL, `subscribed` INTEGER NOT NULL, " +
+                        "`timestamp` INTEGER NOT NULL, PRIMARY KEY(`feedUrl`))",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(
