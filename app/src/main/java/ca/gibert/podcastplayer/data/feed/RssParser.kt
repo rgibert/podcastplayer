@@ -26,6 +26,8 @@ data class ParsedEpisode(
     val seasonNumber: Int? = null,
     /** Podcasting 2.0 `<podcast:chapters>` JSON file, if the episode has one. */
     val chaptersUrl: String? = null,
+    /** The item's `<link>`, when it's an http(s) URL. */
+    val link: String? = null,
 )
 
 class FeedParseException(message: String) : Exception(message)
@@ -101,6 +103,7 @@ class RssParser(private val newParser: () -> XmlPullParser) {
         var podcastEpisode: Int? = null
         var podcastSeason: Int? = null
         var chapters: String? = null
+        var link: String? = null
 
         while (!(p.next() == XmlPullParser.END_TAG && p.depth == itemDepth)) {
             if (p.eventType == XmlPullParser.END_DOCUMENT) break
@@ -111,6 +114,7 @@ class RssParser(private val newParser: () -> XmlPullParser) {
                 ns.isEmpty() && p.name == "title" -> title = readText(p)
                 ns.isEmpty() && p.name == "description" -> description = readText(p)
                 ns.isEmpty() && p.name == "pubDate" -> pubDate = FeedDates.parse(readText(p))
+                ns.isEmpty() && p.name == "link" -> link = readText(p)
                 ns.isEmpty() && p.name == "enclosure" -> {
                     url = p.getAttributeValue(null, "url")?.trim()
                     type = p.getAttributeValue(null, "type")?.trim()
@@ -145,6 +149,7 @@ class RssParser(private val newParser: () -> XmlPullParser) {
             episodeNumber = itunesEpisode ?: podcastEpisode,
             seasonNumber = itunesSeason ?: podcastSeason,
             chaptersUrl = chapters?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") },
+            link = link?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") },
         )
     }
 

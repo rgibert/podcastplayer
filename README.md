@@ -25,6 +25,12 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 - **Episode lists:** swipe actions, and long-press for multi-select.
 - **Archive played episodes:** on by default (Settings → Playback); an episode is archived once it's marked played, whether it finished, was marked by hand or was played on a synced device. Its download follows the "Delete played downloads" setting.
 - **Auto-archive:** per podcast, new episodes whose title matches a regular expression (case-insensitive) are archived on arrival and skip notifications, Up Next and auto-download. The editor previews matches and can archive existing ones too.
+- **YouTube video and comments:** an episode can be linked to its YouTube video in three ways, strongest first:
+  - *by hand:* "Link YouTube video" in episode details takes a pasted link (watch, youtu.be, shorts, live or embed);
+  - *from the feed:* an item `<link>` that points to a YouTube video is used automatically;
+  - *from the show's channel:* set it in the podcast's settings (channel link or `@handle`). Its videos are matched to episodes by title and publish date (within 10 days; different episode numbers never match). Setting the channel matches the back catalogue; each refresh matches new episodes from the channel's free uploads feed.
+
+  Linked episodes get Watch and Comments buttons in episode details, and a comments button in the full player. Comments can be sorted Top or Newest, with replies; `hh:mm:ss` times in them seek the episode. Links can be changed, removed or set back to automatic, and are saved in the backup file with each show's channel.
 - **Theme:** dark-first, with light and follow-system options. Player and podcast headers take their tint from the artwork.
 - **Sentry:** error and performance monitoring, with two separate opt-out toggles in Profile → Privacy.
 
@@ -53,10 +59,12 @@ Build-time values are all optional. For each one, the precedence is `-P` Gradle 
 |---|---|---|---|
 | Podcast Index key | `podcastIndexKey` | `PODCAST_INDEX_KEY` | `podcastindex.key` |
 | Podcast Index secret | `podcastIndexSecret` | `PODCAST_INDEX_SECRET` | `podcastindex.secret` |
+| YouTube Data API key | `youtubeApiKey` | `YOUTUBE_API_KEY` | `youtube.key` |
 | Sentry DSN | `sentryDsn` | `SENTRY_DSN` | `sentry.dsn` |
 | Sentry auth token (mapping upload) | — | `SENTRY_AUTH_TOKEN` | `sentry.authToken` |
 
 - Discovery uses Podcast Index when both credentials are set (free keys at https://api.podcastindex.org). Without them, search and trending fall back to Apple's keyless iTunes Search API, so discovery always works.
+- The YouTube key is for comments, `@handle` channels and matching a channel's older videos. Create one in Google Cloud: enable *YouTube Data API v3* and create an API key, restricted to that API. Don't restrict it to Android apps, because the app doesn't send the package signature headers. The free quota is 10,000 units a day, and each comments page, reply page or 50 channel videos costs 1. The key goes in a request header, not the URL, so it doesn't show up in logs or Sentry. Without a key, links still work: videos open in YouTube, channels can be set by their `/channel/UC…` link, and new episodes are matched from the uploads feed. Comments are hidden.
 - Without a DSN, Sentry is off.
 - With a Sentry auth token, release builds upload their ProGuard/R8 mapping to the `gibert/podcastplayer` Sentry project so crash stack traces are readable. Without a token, the upload is skipped.
 

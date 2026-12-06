@@ -160,4 +160,23 @@ class RssParserTest {
         assertEquals("https://example.com/a.json", feed.episodes[0].chaptersUrl)
         assertNull(feed.episodes[1].chaptersUrl)
     }
+
+    @Test
+    fun readsItemLinksAndIgnoresNonWebOnes() {
+        val feed = parse(
+            """
+            <rss version="2.0"><channel><title>T</title><link>https://show.example</link>
+              <item><title>A</title><link> https://www.youtube.com/watch?v=dQw4w9WgXcQ </link>
+                <enclosure url="https://cdn.example.com/a.mp3"/></item>
+              <item><title>B</title><link>mailto:host@example.com</link>
+                <enclosure url="https://cdn.example.com/b.mp3"/></item>
+              <item><title>C</title><enclosure url="https://cdn.example.com/c.mp3"/></item>
+            </channel></rss>
+            """.trimIndent(),
+        )
+        assertEquals("https://show.example", feed.website)
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", feed.episodes[0].link)
+        assertNull(feed.episodes[1].link)
+        assertNull(feed.episodes[2].link)
+    }
 }

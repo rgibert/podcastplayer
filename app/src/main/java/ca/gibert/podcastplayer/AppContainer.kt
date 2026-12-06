@@ -28,6 +28,9 @@ import ca.gibert.podcastplayer.sync.SyncEngine
 import ca.gibert.podcastplayer.sync.SyncPrefs
 import ca.gibert.podcastplayer.sync.SyncRecorder
 import ca.gibert.podcastplayer.sync.SyncWorker
+import ca.gibert.podcastplayer.youtube.YouTubeApi
+import ca.gibert.podcastplayer.youtube.YouTubeChannelFeed
+import ca.gibert.podcastplayer.youtube.YouTubeRepository
 import io.sentry.okhttp.SentryOkHttpInterceptor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -152,6 +155,13 @@ class AppContainer(context: Context) {
     val backup = BackupManager(appContext, db, podcasts, syncPrefs, settings, adSkipRepository)
 
     val folders = FolderRepository(db)
+
+    /** YouTube videos for episodes, and their comments (with this build's optional API key). */
+    val youtube = YouTubeRepository(
+        db = db,
+        api = YouTubeApi(httpClient.newBuilder().cache(null).build(), json, BuildConfig.YOUTUBE_API_KEY),
+        channelFeed = YouTubeChannelFeed(httpClient, newXmlParser),
+    )
 
 
     /** Shared by the playback service (which drives it) and the player UI. */

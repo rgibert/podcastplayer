@@ -72,6 +72,8 @@ import ca.gibert.podcastplayer.ui.settings.ChoiceRow
 import ca.gibert.podcastplayer.ui.settings.ClickRow
 import ca.gibert.podcastplayer.ui.settings.SectionTitle
 import ca.gibert.podcastplayer.ui.settings.SwitchRow
+import ca.gibert.podcastplayer.ui.youtube.YouTubeChannelDialog
+import ca.gibert.podcastplayer.ui.youtube.message
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,6 +99,7 @@ fun PodcastDetailScreen(
     var confirmArchiveAll by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     var editAutoArchive by remember { mutableStateOf(false) }
+    var editYouTube by remember { mutableStateOf(false) }
     // Persisted per podcast so the choice survives leaving the screen.
     val showArchived = settings.showArchived
     fun setShowArchived(show: Boolean) {
@@ -186,6 +189,17 @@ fun PodcastDetailScreen(
                             snackbar.showSnackbar("Couldn't refresh: ${it.message}")
                         }
                     refreshing = false
+                    if (settings.youtubeChannelId != null) {
+                        c.appScope.launch {
+                            try {
+                                c.youtube.matchChannel(podcastId, deep = false)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                c.youtube.report(e, "match")
+                            }
+                        }
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -222,6 +236,7 @@ fun PodcastDetailScreen(
             PodcastSettingsSheet(
                 settings,
                 onEditAutoArchive = { editAutoArchive = true },
+                onEditYouTube = { editYouTube = true },
             ) { updated ->
                 val before = settings.adSkipMode
                 scope.launch {
@@ -230,6 +245,20 @@ fun PodcastDetailScreen(
                 }
             }
         }
+    }
+
+    if (editYouTube) {
+        YouTubeChannelDialog(
+            currentId = settings.youtubeChannelId,
+            currentTitle = settings.youtubeChannelTitle,
+            hasApiKey = c.youtube.hasApiKey,
+            onDismiss = { editYouTube = false },
+            onSave = { input -> c.youtube.setChannel(podcastId, input) },
+            onDone = { result ->
+                editYouTube = false
+                result.message()?.let { scope.launch { snackbar.showSnackbar(it) } }
+            },
+        )
     }
 
     if (editAutoArchive) {
@@ -358,6 +387,7 @@ private fun PodcastHeader(podcast: PodcastEntity, episodeCount: Int) {
 private fun PodcastSettingsSheet(
     s: PodcastSettingsEntity,
     onEditAutoArchive: () -> Unit,
+    onEditYouTube: () -> Unit,
     onChange: (PodcastSettingsEntity) -> Unit,
 ) {
     Column(
@@ -433,6 +463,15 @@ private fun PodcastSettingsSheet(
             "Auto-archive titles matching",
             subtitle = s.autoArchiveRegex?.takeIf { it.isNotBlank() } ?: "Off",
             onClick = onEditAutoArchive,
+        )
+
+        SectionTitle("YouTube")
+        ClickRow(
+            "YouTube channel",
+            subtitle = s.youtubeChannelTitle?.takeIf { it.isNotBlank() }
+                ?: s.youtubeChannelId
+                ?: "Off. Set it to link episodes to their videos and comments",
+            onClick = onEditYouTube,
         )
 
         SectionTitle("Episode order")
