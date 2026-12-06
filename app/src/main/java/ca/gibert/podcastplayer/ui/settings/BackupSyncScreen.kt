@@ -72,10 +72,10 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
     var signInFor by remember { mutableStateOf<SyncProviderType?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
 
-    // Older installs saved only the URI: fill in the name once if the provider can tell us.
+    // Refresh the name from the provider whenever the file changes (and for installs that saved only the URI).
     LaunchedEffect(status.backupUri) {
         val uri = status.backupUri ?: return@LaunchedEffect
-        if (status.backupName == null) c.backup.displayName(Uri.parse(uri))?.let(c.syncPrefs::updateBackupName)
+        c.backup.displayName(Uri.parse(uri))?.let(c.syncPrefs::updateBackupName)
     }
 
     fun backupNow() {
@@ -89,22 +89,32 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
 
     val chooseFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        val granted = runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }.isSuccess
+        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // Some providers grant only write access to a new document; that's all a backup needs.
+        val accessModes = listOf(readWrite, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val granted = accessModes.any { f ->
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, f) }.isSuccess
+        }
         if (!granted) {
+            ErrorReports.handled(
+                SecurityException("No persistable permission for the backup file"),
+                "backup_choose_file",
+                network = false,
+                tags = mapOf("provider" to (uri.authority ?: "unknown")),
+            )
             scope.launch { snackbar.showSnackbar("That location doesn't allow ongoing access. Pick another.") }
             return@rememberLauncherForActivityResult
         }
         c.syncPrefs.backupUri?.let { old ->
-            if (old != uri.toString()) runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(old), flags) }
+            if (old != uri.toString()) {
+                accessModes.any { f -> runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(old), f) }.isSuccess }
+            }
         }
-        c.appScope.launch {
-            // Fall back to the name we suggested if the provider can't report one yet.
-            val name = c.backup.displayName(uri) ?: BACKUP_FILE_NAME
-            c.syncPrefs.setBackupFile(uri.toString(), name)
-            c.syncPrefs.autoBackup = true
-            backupNow()
-        }
+        // Save the choice right away with the name we suggested; the provider's real name
+        // (it may have renamed the file) replaces it once it can tell us.
+        c.syncPrefs.setBackupFile(uri.toString(), BACKUP_FILE_NAME)
+        c.syncPrefs.autoBackup = true
+        backupNow()
     }
 
     val restoreFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

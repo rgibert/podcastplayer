@@ -51,6 +51,15 @@ class SyncPrefs(context: Context) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
+    /**
+     * Writes and refreshes [status] straight away, so a screen reading it sees the change on
+     * its next frame rather than whenever the change listener gets round to it.
+     */
+    private fun update(block: SharedPreferences.Editor.() -> Unit) {
+        prefs.edit().apply(block).apply()
+        _status.value = read()
+    }
+
     val isSyncEnabled: Boolean get() = provider != SyncProviderType.NONE
 
     val provider: SyncProviderType
@@ -73,55 +82,55 @@ class SyncPrefs(context: Context) {
     /** Stable per-install gPodder device id, e.g. `podcastplayer-1a2b3c4d`. */
     fun deviceId(): String =
         prefs.getString(KEY_DEVICE_ID, null) ?: ("podcastplayer-" + UUID.randomUUID().toString().take(8)).also {
-            prefs.edit().putString(KEY_DEVICE_ID, it).apply()
+            update { putString(KEY_DEVICE_ID, it) }
         }
 
     /** Saves a verified account and resets sync progress, so the next run is a full first sync. */
     fun signIn(provider: SyncProviderType, serverUrl: String, username: String, password: String) {
-        prefs.edit()
-            .putString(KEY_PROVIDER, provider.name)
-            .putString(KEY_SERVER, serverUrl)
-            .putString(KEY_USER, username)
-            .putString(KEY_PASSWORD, password)
-            .remove(KEY_SUBS_SINCE)
-            .remove(KEY_ACTIONS_SINCE)
-            .remove(KEY_DEVICE_REGISTERED)
-            .remove(KEY_LAST_SYNC)
-            .remove(KEY_LAST_SYNC_ERROR)
-            .apply()
+        update {
+            putString(KEY_PROVIDER, provider.name)
+            putString(KEY_SERVER, serverUrl)
+            putString(KEY_USER, username)
+            putString(KEY_PASSWORD, password)
+            remove(KEY_SUBS_SINCE)
+            remove(KEY_ACTIONS_SINCE)
+            remove(KEY_DEVICE_REGISTERED)
+            remove(KEY_LAST_SYNC)
+            remove(KEY_LAST_SYNC_ERROR)
+        }
     }
 
     fun signOut() {
-        prefs.edit()
-            .remove(KEY_PROVIDER)
-            .remove(KEY_SERVER)
-            .remove(KEY_USER)
-            .remove(KEY_PASSWORD)
-            .remove(KEY_SUBS_SINCE)
-            .remove(KEY_ACTIONS_SINCE)
-            .remove(KEY_DEVICE_REGISTERED)
-            .remove(KEY_LAST_SYNC)
-            .remove(KEY_LAST_SYNC_ERROR)
-            .apply()
+        update {
+            remove(KEY_PROVIDER)
+            remove(KEY_SERVER)
+            remove(KEY_USER)
+            remove(KEY_PASSWORD)
+            remove(KEY_SUBS_SINCE)
+            remove(KEY_ACTIONS_SINCE)
+            remove(KEY_DEVICE_REGISTERED)
+            remove(KEY_LAST_SYNC)
+            remove(KEY_LAST_SYNC_ERROR)
+        }
     }
 
     /** gPodder `since` values: server timestamps in seconds, 0 before the first sync. */
     var subscriptionsSince: Long
         get() = prefs.getLong(KEY_SUBS_SINCE, 0)
-        set(value) = prefs.edit().putLong(KEY_SUBS_SINCE, value).apply()
+        set(value) = update { putLong(KEY_SUBS_SINCE, value) }
 
     var actionsSince: Long
         get() = prefs.getLong(KEY_ACTIONS_SINCE, 0)
-        set(value) = prefs.edit().putLong(KEY_ACTIONS_SINCE, value).apply()
+        set(value) = update { putLong(KEY_ACTIONS_SINCE, value) }
 
     var deviceRegistered: Boolean
         get() = prefs.getBoolean(KEY_DEVICE_REGISTERED, false)
-        set(value) = prefs.edit().putBoolean(KEY_DEVICE_REGISTERED, value).apply()
+        set(value) = update { putBoolean(KEY_DEVICE_REGISTERED, value) }
 
     fun recordSync(at: Long, error: String?) {
-        prefs.edit().apply {
+        update {
             if (error == null) putLong(KEY_LAST_SYNC, at).remove(KEY_LAST_SYNC_ERROR) else putString(KEY_LAST_SYNC_ERROR, error)
-        }.apply()
+        }
     }
 
     // ---- Backup file ----
@@ -134,25 +143,25 @@ class SyncPrefs(context: Context) {
 
     /** Sets (or with null, clears) the backup file and its display name together. */
     fun setBackupFile(uri: String?, name: String?) {
-        prefs.edit().apply {
+        update {
             if (uri == null) remove(KEY_BACKUP_URI) else putString(KEY_BACKUP_URI, uri)
             if (uri == null || name == null) remove(KEY_BACKUP_NAME) else putString(KEY_BACKUP_NAME, name)
-        }.apply()
+        }
     }
 
     /** Updates the stored display name, e.g. when the provider renamed the file on creation. */
     fun updateBackupName(name: String) {
-        if (name != backupName) prefs.edit().putString(KEY_BACKUP_NAME, name).apply()
+        if (name != backupName) update { putString(KEY_BACKUP_NAME, name) }
     }
 
     var autoBackup: Boolean
         get() = prefs.getBoolean(KEY_AUTO_BACKUP, false)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_BACKUP, value).apply()
+        set(value) = update { putBoolean(KEY_AUTO_BACKUP, value) }
 
     fun recordBackup(at: Long, error: String?) {
-        prefs.edit().apply {
+        update {
             if (error == null) putLong(KEY_LAST_BACKUP, at).remove(KEY_LAST_BACKUP_ERROR) else putString(KEY_LAST_BACKUP_ERROR, error)
-        }.apply()
+        }
     }
 
     private fun read() = SyncStatus(
