@@ -16,6 +16,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import ca.gibert.podcastplayer.AppContainer
@@ -25,6 +26,7 @@ import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.PlaybackEffects
 import ca.gibert.podcastplayer.monitoring.ErrorReports
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
@@ -100,6 +102,7 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setCallback(SessionCallback())
             .setSessionActivity(openApp)
+            .setMediaButtonPreferences(skipButtons(settings))
             .build()
 
         observeSettingsAndEffects()
@@ -144,6 +147,13 @@ class PlaybackService : MediaSessionService() {
             }
         }
         scope.launch {
+            launch {
+                container.settings.settings
+                    .distinctUntilChanged { a, b ->
+                        a.skipBackSec == b.skipBackSec && a.skipForwardSec == b.skipForwardSec
+                    }
+                    .collect { session?.setMediaButtonPreferences(skipButtons(it)) }
+            }
             combine(container.settings.settings, podcastSettings) { s, ps ->
                 settings = s
                 container.mediaItems.resolveEffects(s.effects, ps)
@@ -173,6 +183,42 @@ class PlaybackService : MediaSessionService() {
             Sentry.captureException(e)
             enhancer = null
         }
+    }
+
+    // ---- Notification / lock screen buttons ----
+
+    /**
+     * Skip back/forward in the previous/next positions, drawn as circular arrows
+     * (with the interval in them when Media3 has a matching icon) rather than the
+     * default bar-and-triangle previous/next track icons.
+     */
+    private fun skipButtons(s: AppSettings): ImmutableList<CommandButton> = ImmutableList.of(
+        CommandButton.Builder(skipBackIcon(s.skipBackSec))
+            .setDisplayName("Skip back ${s.skipBackSec} seconds")
+            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+            .setSlots(CommandButton.SLOT_BACK)
+            .build(),
+        CommandButton.Builder(skipForwardIcon(s.skipForwardSec))
+            .setDisplayName("Skip forward ${s.skipForwardSec} seconds")
+            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .setSlots(CommandButton.SLOT_FORWARD)
+            .build(),
+    )
+
+    private fun skipBackIcon(sec: Int): Int = when (sec) {
+        5 -> CommandButton.ICON_SKIP_BACK_5
+        10 -> CommandButton.ICON_SKIP_BACK_10
+        15 -> CommandButton.ICON_SKIP_BACK_15
+        30 -> CommandButton.ICON_SKIP_BACK_30
+        else -> CommandButton.ICON_SKIP_BACK
+    }
+
+    private fun skipForwardIcon(sec: Int): Int = when (sec) {
+        5 -> CommandButton.ICON_SKIP_FORWARD_5
+        10 -> CommandButton.ICON_SKIP_FORWARD_10
+        15 -> CommandButton.ICON_SKIP_FORWARD_15
+        30 -> CommandButton.ICON_SKIP_FORWARD_30
+        else -> CommandButton.ICON_SKIP_FORWARD
     }
 
     // ---- Progress ----
