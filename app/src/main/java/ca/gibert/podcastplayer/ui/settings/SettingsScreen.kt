@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ca.gibert.podcastplayer.adskip.AnalysisStatus
+import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.BuildConfig
 import ca.gibert.podcastplayer.data.repo.OpmlImportResult
 import ca.gibert.podcastplayer.data.settings.AppSettings
@@ -58,6 +60,7 @@ fun SettingsScreen(
     onDownloads: () -> Unit,
     onNewReleases: () -> Unit,
     onBackupSync: () -> Unit,
+    onAdDetection: () -> Unit,
 ) {
     val c = LocalContainer.current
     val context = LocalContext.current
@@ -183,6 +186,25 @@ fun SettingsScreen(
             SwitchRow("Shake to extend sleep timer", s.shakeToExtendSleep, "Adds 5 minutes") { v ->
                 update { it.copy(shakeToExtendSleep = v) }
             }
+            ChoiceRow(
+                "Skip ads",
+                s.adSkipMode,
+                listOf(AdSkipMode.OFF, AdSkipMode.BUTTON, AdSkipMode.AUTO),
+                label = { adSkipLabel(it) },
+            ) { mode ->
+                scope.launch {
+                    c.settings.update { it.copy(adSkipMode = mode) }
+                    // Check existing downloads of podcasts that follow the default.
+                    if (mode != AdSkipMode.OFF) c.adSkipRepository.checkAllDownloaded()
+                }
+            }
+            Text(
+                "For podcasts set to Default. Each podcast's settings can override it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+
             SectionTitle("Default effects")
             EffectsEditor(
                 speed = s.effects.speed,
@@ -264,6 +286,13 @@ fun SettingsScreen(
 
             SectionTitle("Data")
             ClickRow("Backup & sync", subtitle = backupSyncSummary, onClick = onBackupSync)
+            val adJobs by remember { c.adSkipRepository.analyses() }.collectAsStateWithLifecycle(emptyList())
+            val pending = adJobs.count { it.status.state != AnalysisStatus.State.DONE && it.status.state != AnalysisStatus.State.FAILED }
+            ClickRow(
+                "Ad detection",
+                subtitle = if (pending > 0) "$pending episode${if (pending == 1) "" else "s"} to check" else "Checks downloads for repeated ads",
+                onClick = onAdDetection,
+            )
             ClickRow("Import OPML", subtitle = importing ?: "Subscribe to podcasts from another app") {
                 if (importing == null) importLauncher.launch(arrayOf("*/*"))
             }

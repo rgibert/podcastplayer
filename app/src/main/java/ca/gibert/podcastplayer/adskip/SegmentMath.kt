@@ -1,0 +1,52 @@
+package ca.gibert.podcastplayer.adskip
+
+/** A detected segment; [rejected] ones were marked "Not an ad" and are never skipped. */
+data class Span(val startMs: Long, val endMs: Long, val rejected: Boolean = false) {
+    val lengthMs: Long get() = endMs - startMs
+}
+
+object SegmentMath {
+    /** Ranges closer than this are joined: back-to-back ads become one break. */
+    const val JOIN_GAP_MS = 2_000L
+
+    fun overlapMs(a: Span, b: Span): Long =
+        (minOf(a.endMs, b.endMs) - maxOf(a.startMs, b.startMs)).coerceAtLeast(0)
+
+    /** Unions overlapping spans and those within [gapMs] of each other. Flags are ignored. */
+    fun union(spans: List<Span>, gapMs: Long = JOIN_GAP_MS, rejected: Boolean = false): List<Span> {
+        val sorted = spans.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
+        val out = mutableListOf<Span>()
+        for (s in sorted) {
+            val last = out.lastOrNull()
+            if (last != null && s.startMs <= last.endMs + gapMs) {
+                out[out.lastIndex] = last.copy(endMs = maxOf(last.endMs, s.endMs))
+            } else {
+                out += Span(s.startMs, s.endMs, rejected)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Adds [incoming] spans to an episode's [existing] ones.
+     * - An incoming span that mostly (half or more) covers a rejected span's audio stays rejected:
+     *   the user already said that audio isn't an ad.
+     * - Rejected and accepted spans are unioned separately, so a rejected intro never
+     *   swallows the ad right after it; accepted spans mostly inside a rejected one are dropped.
+     */
+    fun combine(existing: List<Span>, incoming: List<Span>, gapMs: Long = JOIN_GAP_MS): List<Span> {
+        val rejectedBefore = existing.filter { it.rejected }
+        val marked = incoming.map { s ->
+            if (s.rejected || rejectedBefore.any { overlapMs(it, s) * 2 >= s.lengthMs }) s.copy(rejected = true) else s
+        }
+        val all = existing + marked
+        val rejected = union(all.filter { it.rejected }, gapMs = 0, rejected = true)
+        val accepted = union(all.filter { !it.rejected }, gapMs)
+            .filter { a -> rejected.none { overlapMs(it, a) * 2 >= a.lengthMs } }
+        return (rejected + accepted).sortedBy { it.startMs }
+    }
+
+    /** Whether [range] (e.g. matched audio in another episode) mostly covers a rejected span. */
+    fun coversRejected(spans: List<Span>, range: Span): Boolean =
+        spans.any { it.rejected && overlapMs(it, range) * 2 >= minOf(it.lengthMs, range.lengthMs) }
+}

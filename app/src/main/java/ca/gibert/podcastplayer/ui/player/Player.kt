@@ -1,6 +1,7 @@
 package ca.gibert.podcastplayer.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -29,6 +31,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -41,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -53,6 +57,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -119,7 +126,12 @@ fun MiniPlayer(onExpand: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                SkipButton("${settings.skipBackSec}", back = true, small = true) { c.player.skipBack() }
+                val ad by c.adSkipper.active.collectAsStateWithLifecycle()
+                if (ad?.episodeId == item.episode.id) {
+                    TextButton(onClick = { c.adSkipper.skipActive() }) { Text("Skip ad") }
+                } else {
+                    SkipButton("${settings.skipBackSec}", back = true, small = true) { c.player.skipBack() }
+                }
                 PlayPauseIcon(state, small = true) { c.player.togglePlayPause() }
                 SkipButton("${settings.skipForwardSec}", back = false, small = true) { c.player.skipForward() }
             }
@@ -232,6 +244,7 @@ fun FullPlayer(
                 Spacer(Modifier.height(16.dp))
 
                 Scrubber(state, item)
+                AdSkipBar(item.episode.id)
 
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -306,6 +319,7 @@ private fun Scrubber(state: PlayerUiState, item: EpisodeWithPodcast) {
         enabled = duration > 0 && isCurrentLoaded,
         modifier = Modifier.fillMaxWidth(),
     )
+    AdMarkers(item.episode.id, duration)
     Row(Modifier.fillMaxWidth()) {
         val posSec = ((if (dragging) (dragValue * duration).toLong() else position) / 1000)
         Text(Durations.format(posSec), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
@@ -313,6 +327,73 @@ private fun Scrubber(state: PlayerUiState, item: EpisodeWithPodcast) {
             "-" + Durations.format(((duration / 1000) - posSec).coerceAtLeast(0)),
             style = MaterialTheme.typography.labelMedium,
         )
+    }
+}
+
+/** Ad segments drawn as marks under the scrubber; rejected ones aren't shown. */
+@Composable
+private fun AdMarkers(episodeId: Long, durationMs: Long) {
+    val c = LocalContainer.current
+    val segments by remember(episodeId) { c.adSkipRepository.segments(episodeId) }
+        .collectAsStateWithLifecycle(emptyList())
+    val ads = segments.filter { !it.rejected }
+    if (durationMs <= 0 || ads.isEmpty()) return
+    val color = MaterialTheme.colorScheme.tertiary
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            // Line up with the slider's track, which is inset by half the thumb.
+            .padding(horizontal = 10.dp)
+            .height(4.dp)
+            .semantics { contentDescription = "${ads.size} ads marked on the timeline" },
+    ) {
+        for (ad in ads) {
+            val start = (ad.startMs.toFloat() / durationMs).coerceIn(0f, 1f) * size.width
+            val end = (ad.endMs.toFloat() / durationMs).coerceIn(0f, 1f) * size.width
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(start, 0f),
+                size = Size((end - start).coerceAtLeast(2f), size.height),
+                cornerRadius = CornerRadius(size.height / 2),
+            )
+        }
+    }
+}
+
+/** "Skip ad" while an ad plays, or "Skipped … Undo" right after an automatic skip. */
+@Composable
+private fun AdSkipBar(episodeId: Long) {
+    val c = LocalContainer.current
+    val active by c.adSkipper.active.collectAsStateWithLifecycle()
+    val lastSkip by c.adSkipper.lastSkip.collectAsStateWithLifecycle()
+    val skipped = lastSkip?.takeIf { it.episodeId == episodeId }
+    val current = active?.takeIf { it.episodeId == episodeId }
+    val segment = skipped?.segment ?: current?.segment ?: return
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (skipped != null) {
+            Text(
+                "Skipped ${Durations.format((segment.endMs - segment.startMs) / 1000)} ad",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = { c.adSkipper.undo(skipped) }) { Text("Undo") }
+        } else {
+            FilledTonalButton(onClick = { c.adSkipper.skipActive() }) {
+                Icon(Icons.Filled.FastForward, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Skip ad")
+            }
+        }
+        TextButton(
+            onClick = {
+                // Play it: the user wants to hear what was skipped.
+                skipped?.let { c.adSkipper.undo(it) }
+                c.adSkipper.reject(segment)
+            },
+        ) { Text("Not an ad") }
     }
 }
 

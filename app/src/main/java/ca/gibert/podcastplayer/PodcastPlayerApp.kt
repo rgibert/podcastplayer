@@ -2,6 +2,7 @@ package ca.gibert.podcastplayer
 
 import android.app.Application
 import androidx.work.Configuration
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.backup.BackupWorker
 import ca.gibert.podcastplayer.data.settings.PrivacyPrefs
 import ca.gibert.podcastplayer.download.Downloads
@@ -53,6 +54,16 @@ class PodcastPlayerApp : Application(), Configuration.Provider {
 
         // Pick up changes made on other devices since the app was last open.
         if (container.syncPrefs.isSyncEnabled) SyncWorker.enqueue(this)
+        // Catch up on ad checks that should have run but didn't.
+        container.appScope.launch {
+            try {
+                container.adSkipRepository.checkAllDownloaded()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "ad_analysis", network = false, tags = mapOf("part" to "catch_up"))
+            }
+        }
     }
 
     /**

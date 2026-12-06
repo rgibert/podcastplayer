@@ -31,6 +31,19 @@ enum class AutoAddMode { OFF, TOP, BOTTOM }
 
 enum class EpisodeSort { NEWEST_FIRST, OLDEST_FIRST }
 
+/** Commercial skipping: a global setting, overridable per podcast. Added in DB v8. */
+enum class AdSkipMode {
+    /** Per podcast only: follow the global setting. */
+    DEFAULT,
+    OFF,
+
+    /** Shows a "Skip ad" button while an ad plays. */
+    BUTTON,
+
+    /** Jumps over ads by itself, with an Undo. */
+    AUTO,
+}
+
 @Entity(
     tableName = "podcast_settings",
     foreignKeys = [
@@ -62,7 +75,17 @@ data class PodcastSettingsEntity(
      * are archived as they arrive. Null or blank means off. Added in DB v7.
      */
     val autoArchiveRegex: String? = null,
+    /** Commercial skipping for this podcast. Added in DB v8. */
+    val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
 )
+
+/** The mode that applies: a podcast's own, or [global] when it follows the default. */
+fun AdSkipMode.resolve(global: AdSkipMode): AdSkipMode =
+    when {
+        this != AdSkipMode.DEFAULT -> this
+        global == AdSkipMode.DEFAULT -> AdSkipMode.OFF
+        else -> global
+    }
 
 enum class PlayedState { UNPLAYED, IN_PROGRESS, PLAYED }
 
@@ -102,6 +125,8 @@ data class EpisodeEntity(
     val episodeNumber: Int? = null,
     /** From `itunes:season` / `podcast:season`. Added in DB v6. */
     val seasonNumber: Int? = null,
+    /** Podcasting 2.0 `<podcast:chapters>` JSON file. Added in DB v8. */
+    val chaptersUrl: String? = null,
 )
 
 enum class DownloadStatus { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
@@ -242,4 +267,86 @@ data class PendingSubscriptionChange(
     @PrimaryKey val feedUrl: String,
     val subscribed: Boolean,
     val timestamp: Long,
+)
+
+/** Where an ad segment was found. */
+enum class SegmentSource {
+    /** An ad chapter in the feed's chapters file. */
+    CHAPTER_FEED,
+
+    /** An ad chapter in the audio file's ID3 tags. */
+    CHAPTER_ID3,
+
+    /** Audio this episode shares with another episode of the same podcast. */
+    REPEAT,
+}
+
+/** A stretch of an episode to skip (or, when [rejected], one the user said isn't an ad). */
+@Entity(
+    tableName = "episode_segments",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["episodeId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["episodeId"])],
+)
+data class EpisodeSegmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val episodeId: Long,
+    val startMs: Long,
+    /** Exclusive. */
+    val endMs: Long,
+    val source: SegmentSource,
+    val label: String? = null,
+    val rejected: Boolean = false,
+)
+
+/**
+ * Audio fingerprint of a downloaded episode, kept after the file is deleted so later episodes
+ * can be compared with it. Only the newest few per podcast are kept.
+ */
+@Entity(
+    tableName = "episode_fingerprints",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["episodeId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["podcastId"])],
+)
+class EpisodeFingerprintEntity(
+    @PrimaryKey val episodeId: Long,
+    val podcastId: Long,
+    /** [ca.gibert.podcastplayer.adskip.Fingerprinter.VERSION] that made [hashes]. */
+    val version: Int,
+    /** Little-endian 32-bit hashes, one per hop. */
+    val hashes: ByteArray,
+    val createdAt: Long,
+)
+
+/**
+ * A known ad: the fingerprint of just its audio, kept after its episode is gone and matched
+ * against new episodes of every podcast. [rejected] entries are audio the user said isn't an ad
+ * (e.g. an intro); matches of them are stored rejected. Added in DB v9.
+ */
+@Entity(tableName = "ad_catalog", indices = [Index(value = ["lastSeenAt"])])
+class AdCatalogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** [ca.gibert.podcastplayer.adskip.Fingerprinter.VERSION] that made [hashes]. */
+    val version: Int,
+    val hashes: ByteArray,
+    val lengthMs: Long,
+    val rejected: Boolean = false,
+    /** Podcast it was first found in; not a foreign key, the entry outlives the podcast. */
+    val sourcePodcastId: Long?,
+    val firstSeenAt: Long,
+    val lastSeenAt: Long,
+    val matchCount: Int = 0,
 )

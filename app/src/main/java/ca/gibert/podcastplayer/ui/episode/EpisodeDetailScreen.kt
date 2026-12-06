@@ -157,6 +157,9 @@ fun EpisodeDetailScreen(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            EpisodeAdsSection(ep) { ms ->
+                if (ctx.playingId == e.id) c.player.seekTo(ms) else c.player.play(e.id, startPositionMs = ms)
+            }
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))

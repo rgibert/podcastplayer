@@ -8,6 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.PodcastPlayerApp
 import ca.gibert.podcastplayer.sync.SyncWorker
 import io.sentry.Sentry
@@ -21,6 +22,14 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val container = (applicationContext as PodcastPlayerApp).container
         return try {
             container.podcasts.refreshAll(notify = true)
+            // Catch up on ad checks that should have run (interrupted, or a fingerprint format change).
+            try {
+                container.adSkipRepository.checkAllDownloaded()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "ad_analysis", network = false, tags = mapOf("part" to "catch_up"))
+            }
             // Sync after the refresh, so remote actions can match the episodes it just added.
             if (container.syncPrefs.isSyncEnabled) {
                 try {

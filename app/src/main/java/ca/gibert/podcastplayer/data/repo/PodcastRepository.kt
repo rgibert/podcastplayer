@@ -174,6 +174,7 @@ class PodcastRepository(
                     imageUrl = e.imageUrl,
                     episodeNumber = e.episodeNumber,
                     seasonNumber = e.seasonNumber,
+                    chaptersUrl = e.chaptersUrl,
                 )
             }
             val rule = AutoArchive.compile(podcasts.getSettings(podcast.id)?.autoArchiveRegex)
@@ -367,6 +368,7 @@ class PodcastRepository(
         imageUrl = imageUrl,
         episodeNumber = episodeNumber,
         seasonNumber = seasonNumber,
+        chaptersUrl = chaptersUrl,
     )
 
     companion object {

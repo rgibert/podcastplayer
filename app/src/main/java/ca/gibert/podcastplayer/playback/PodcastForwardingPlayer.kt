@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
  * Podcast-flavoured player wrapper:
  * - next/previous (notification, headset, Bluetooth, car) become skip forward/back,
  * - skip intervals come from settings at call time,
+ * - skip forward inside a detected ad jumps to the end of the ad ([segmentEndAt]),
  * - [beforeItemChange] runs before the loaded episode is replaced, so the
  *   outgoing episode's position can be saved.
  */
@@ -20,6 +21,7 @@ class PodcastForwardingPlayer(
     private val skipBackMs: () -> Long,
     private val skipForwardMs: () -> Long,
     private val beforeItemChange: () -> Unit,
+    private val segmentEndAt: (Long) -> Long? = { null },
 ) : ForwardingPlayer(player) {
 
     override fun getAvailableCommands(): Player.Commands =
@@ -44,6 +46,11 @@ class PodcastForwardingPlayer(
     }
 
     override fun seekForward() {
+        val adEnd = segmentEndAt(currentPosition)
+        if (adEnd != null && adEnd > currentPosition) {
+            seekTo(adEnd)
+            return
+        }
         val target = currentPosition + skipForwardMs()
         val d = duration
         seekTo(if (d != C.TIME_UNSET && d > 0) target.coerceAtMost(d - 1000).coerceAtLeast(0) else target)

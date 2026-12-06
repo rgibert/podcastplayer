@@ -13,10 +13,12 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.work.WorkManager
 import ca.gibert.podcastplayer.MainActivity
 import ca.gibert.podcastplayer.R
 import ca.gibert.podcastplayer.download.DownloadCancelReceiver
 import ca.gibert.podcastplayer.download.Downloads
+import java.util.UUID
 
 data class NewEpisodeNotice(val episodeId: Long, val podcastTitle: String, val episodeTitle: String)
 
@@ -30,6 +32,30 @@ class Notifier(private val context: Context) {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_NEW_EPISODES, "New episodes", NotificationManager.IMPORTANCE_DEFAULT),
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_AD_DETECTION, "Ad detection", NotificationManager.IMPORTANCE_LOW),
+        )
+    }
+
+    /** Ongoing notification while an episode is checked for ads; [progress] is 0..1 or null when unknown. */
+    fun adDetectionProgress(title: String, progress: Float?, workId: UUID): Notification {
+        val cancel = WorkManager.getInstance(context).createCancelPendingIntent(workId)
+        val builder = NotificationCompat.Builder(context, CHANNEL_AD_DETECTION)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText("Looking for ads")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(openAppIntent(null))
+            .addAction(0, "Cancel", cancel)
+        if (progress != null && progress >= 0f) {
+            val pct = (progress * 100).toInt().coerceIn(0, 100)
+            builder.setProgress(100, pct, false).setSubText("$pct%")
+        } else {
+            builder.setProgress(0, 0, true)
+        }
+        return builder.build()
     }
 
     fun downloadProgress(title: String, bytes: Long, total: Long?, episodeId: Long): Notification {
@@ -69,6 +95,21 @@ class Notifier(private val context: Context) {
     }
 
     fun cancelDownloadProgress(notificationId: Int) {
+        NotificationManagerCompat.from(context).cancel(notificationId)
+    }
+
+    /** Posts or updates an ad check's progress. */
+    @SuppressLint("MissingPermission")
+    fun showAdDetectionProgress(notificationId: Int, notification: Notification) {
+        if (!canNotify()) return
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked in between: progress still shows in the app.
+        }
+    }
+
+    fun cancelAdDetectionProgress(notificationId: Int) {
         NotificationManagerCompat.from(context).cancel(notificationId)
     }
 
@@ -130,6 +171,7 @@ class Notifier(private val context: Context) {
     companion object {
         const val CHANNEL_DOWNLOADS = "downloads"
         const val CHANNEL_NEW_EPISODES = "new_episodes"
+        const val CHANNEL_AD_DETECTION = "ad_detection"
         private const val GROUP_NEW = "new_episodes"
         private const val BATCH_THRESHOLD = 3
         private const val SUMMARY_ID = 1

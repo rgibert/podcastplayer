@@ -137,6 +137,8 @@ class EpisodeDownloader(private val container: AppContainer) {
                     completedAt = System.currentTimeMillis(),
                 ),
             )
+            // Queues the ad check when the podcast skips ads.
+            container.adSkipRepository.onDownloaded(episodeId)
             Outcome.SUCCESS
         }
 
