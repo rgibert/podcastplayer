@@ -226,6 +226,27 @@ interface DownloadDao {
 
     @Query("SELECT d.episodeId FROM downloads d INNER JOIN episodes e ON e.id = d.episodeId WHERE d.status = 'DONE' AND e.playedState = 'PLAYED'")
     suspend fun playedCompleted(): List<Long>
+
+    /** The next queued download of a runner's [lane], skipping the ones it already took. */
+    @Query(
+        "SELECT episodeId FROM downloads WHERE status = 'QUEUED' AND workId = :lane " +
+            "AND episodeId NOT IN (:exclude) ORDER BY queuedAt, episodeId LIMIT 1",
+    )
+    suspend fun nextQueued(lane: String, exclude: List<Long>): Long?
+
+    /** Downloads of a [lane] left running by a process that was stopped or killed. */
+    @Query("UPDATE downloads SET status = 'QUEUED' WHERE status = 'RUNNING' AND workId = :lane")
+    suspend fun requeueRunning(lane: String)
+
+    /**
+     * Waiting downloads from builds that gave each download its own WorkManager job: they go
+     * to the [lane] runner instead. User-initiated jobs (`job:` ids) are left alone.
+     */
+    @Query(
+        "UPDATE downloads SET workId = :lane, status = 'QUEUED' WHERE status IN ('QUEUED', 'RUNNING') " +
+            "AND (workId IS NULL OR (workId NOT LIKE 'job:%' AND workId NOT IN (:lanes)))",
+    )
+    suspend fun adoptLegacy(lane: String, lanes: List<String>): Int
 }
 
 @Dao
@@ -491,6 +512,64 @@ interface AdSkipDao {
         """,
     )
     suspend fun downloadedWithoutFingerprint(podcastId: Long, version: Int, limit: Int): List<Long>
+
+    // ---- Ad check queue ----
+
+    @Query("SELECT * FROM ad_checks WHERE episodeId = :episodeId")
+    suspend fun check(episodeId: Long): AdCheckEntity?
+
+    /** Adds checks; episodes already in the queue (waiting, running or failed) are left as they are. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertChecks(checks: List<AdCheckEntity>): List<Long>
+
+    @Upsert
+    suspend fun upsertCheck(check: AdCheckEntity)
+
+    /** The next check to run: the user's own first, then in the order asked for. */
+    @Query("SELECT * FROM ad_checks WHERE state = 'WAITING' ORDER BY manual DESC, requestedAt, episodeId LIMIT 1")
+    suspend fun nextCheck(): AdCheckEntity?
+
+    @Query("UPDATE ad_checks SET manual = 1 WHERE episodeId = :episodeId")
+    suspend fun setCheckManual(episodeId: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM ad_checks WHERE state = 'WAITING' AND manual = 1)")
+    suspend fun hasWaitingManualCheck(): Boolean
+
+    @Query("UPDATE ad_checks SET state = :state, error = :error WHERE episodeId = :episodeId")
+    suspend fun setCheckState(episodeId: Long, state: AdCheckState, error: String? = null)
+
+    @Query("UPDATE ad_checks SET progress = :progress WHERE episodeId = :episodeId")
+    suspend fun setCheckProgress(episodeId: Long, progress: Float)
+
+    @Query("UPDATE ad_checks SET partialHashes = :hashes, partialFileSize = :fileSize WHERE episodeId = :episodeId")
+    suspend fun saveCheckPartial(episodeId: Long, hashes: ByteArray?, fileSize: Long?)
+
+    @Query("DELETE FROM ad_checks WHERE episodeId = :episodeId")
+    suspend fun deleteCheck(episodeId: Long)
+
+    /** Checks left running by a process that was stopped or killed. */
+    @Query("UPDATE ad_checks SET state = 'WAITING' WHERE state = 'RUNNING'")
+    suspend fun requeueRunningChecks()
+
+    /** Checks of episodes that are no longer downloaded can't run. */
+    @Query("DELETE FROM ad_checks WHERE episodeId NOT IN (SELECT episodeId FROM downloads WHERE status = 'DONE')")
+    suspend fun pruneChecks()
+
+    @Query("SELECT episodeId, state, manual, progress, error FROM ad_checks WHERE episodeId = :episodeId")
+    fun observeCheck(episodeId: Long): Flow<AdCheckStatus?>
+
+    /** Every check with its episode, podcast and ad count, in one query (the screen used to look each up). */
+    @Query(
+        """
+        SELECT c.episodeId, c.state, c.manual, c.progress, c.error, e.title AS episodeTitle, p.title AS podcastTitle,
+            (SELECT COUNT(*) FROM episode_segments g WHERE g.episodeId = c.episodeId AND g.rejected = 0) AS ads
+        FROM ad_checks c
+        INNER JOIN episodes e ON e.id = c.episodeId
+        INNER JOIN podcasts p ON p.id = e.podcastId
+        ORDER BY CASE c.state WHEN 'RUNNING' THEN 0 WHEN 'WAITING' THEN 1 ELSE 2 END, c.manual DESC, c.requestedAt
+        """,
+    )
+    fun observeCheckJobs(): Flow<List<AdCheckJob>>
 }
 
 /** A downloaded episode's ad-check state, for the Ad detection screen. */

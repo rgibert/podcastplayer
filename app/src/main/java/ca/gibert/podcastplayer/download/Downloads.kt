@@ -11,7 +11,6 @@ import androidx.annotation.RequiresApi
 import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -22,10 +21,12 @@ import ca.gibert.podcastplayer.data.db.DownloadStatus
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.settings.AutoDelete
 import ca.gibert.podcastplayer.data.settings.SettingsStore
+import ca.gibert.podcastplayer.work.WorkQueue
 import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -35,8 +36,9 @@ import java.util.concurrent.TimeUnit
  * - On Android 14+, a download the user asked for is a user-initiated data
  *   transfer job ([DownloadJobService], job id [jobId]).
  * - Everything else (older Android, automatic downloads, and any job the
- *   system won't schedule, e.g. because the app isn't visible) is a unique
- *   WorkManager job ("download-<episodeId>") running [DownloadWorker].
+ *   system won't schedule, e.g. because the app isn't visible) waits in a
+ *   lane ([LANE_AUTO] or [LANE_MANUAL]) that one WorkManager job per lane
+ *   ([DownloadWorker]) works through.
  *
  * Neither path uses a foreground service.
  */
@@ -62,15 +64,7 @@ class Downloads(
      * settings, and never replace a download that is already waiting.
      */
     suspend fun enqueue(episodeIds: List<Long>, automatic: Boolean = false) {
-        val s = settings.current()
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(
-                if (automatic && s.wifiOnlyDownloads) NetworkType.UNMETERED else NetworkType.CONNECTED,
-            )
-            .setRequiresCharging(automatic && s.chargingOnlyDownloads)
-            .setRequiresStorageNotLow(true)
-            .build()
-
+        val lanes = mutableSetOf<String>()
         for (id in episodeIds) {
             val existing = dao.get(id)
             if (shouldSkip(existing?.status, automatic)) continue
@@ -82,27 +76,66 @@ class Downloads(
                 totalBytes = existing?.totalBytes,
                 etag = existing?.etag,
                 workId = workId,
+                queuedAt = System.currentTimeMillis(),
             )
 
             // Android 14+: downloads the user asked for run as user-initiated jobs.
             if (!automatic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 // The record must exist before the job can start.
                 dao.upsert(queued("job:${jobId(id)}"))
-                workManager.cancelUniqueWork(workName(id))
+                cancelled -= id
                 if (scheduleUserInitiated(id)) continue
                 // Not allowed right now: run it as ordinary work instead.
             }
 
-            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setInputData(workDataOf(DownloadWorker.KEY_EPISODE_ID to id))
+            val lane = if (automatic) LANE_AUTO else LANE_MANUAL
+            dao.upsert(queued(lane))
+            cancelled -= id
+            cancelJob(id)
+            lanes += lane
+        }
+        lanes.forEach { kick(it) }
+    }
+
+    /** Makes sure the [lane]'s runner will look at its queue, with the constraints that apply now. */
+    private suspend fun kick(lane: String) {
+        val automatic = lane == LANE_AUTO
+        val s = settings.current()
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(
+                if (automatic && s.wifiOnlyDownloads) NetworkType.UNMETERED else NetworkType.CONNECTED,
+            )
+            .setRequiresCharging(automatic && s.chargingOnlyDownloads)
+            .setRequiresStorageNotLow(true)
+            .build()
+        WorkQueue.kick(context, runnerName(lane)) {
+            OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setInputData(workDataOf(DownloadWorker.KEY_LANE to lane))
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .addTag(TAG)
+                .addTag(RUNNER_TAG)
                 .build()
-            dao.upsert(queued(request.id.toString()))
-            cancelJob(id)
-            workManager.enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, request)
         }
+    }
+
+    /**
+     * At app start: moves downloads waiting in the per-episode jobs of earlier builds to the
+     * automatic lane, and starts both runners in case anything is waiting.
+     */
+    suspend fun resumeQueued() {
+        workManager.cancelAllWorkByTag(LEGACY_TAG)
+        dao.adoptLegacy(LANE_AUTO, listOf(LANE_AUTO, LANE_MANUAL))
+        kick(LANE_AUTO)
+        kick(LANE_MANUAL)
+    }
+
+    /** Downloads cancelled while a runner transfers them; only meaningful in this process. */
+    private val cancelled: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+    internal fun isCancelled(episodeId: Long) = episodeId in cancelled
+
+    internal fun clearCancelled(episodeId: Long) {
+        cancelled -= episodeId
     }
 
     /**
@@ -140,7 +173,7 @@ class Downloads(
 
     /** Stops any transfer and removes the file (or partial file) and the download record. */
     suspend fun delete(episodeId: Long) {
-        workManager.cancelUniqueWork(workName(episodeId))
+        cancelled += episodeId
         cancelJob(episodeId)
         withContext(Dispatchers.IO) {
             val prefix = "$episodeId."
@@ -159,7 +192,7 @@ class Downloads(
         val ids = episodeIds.distinct().chunked(SQL_BATCH).flatMap { dao.existing(it) }
         if (ids.isEmpty()) return
         ids.forEach {
-            workManager.cancelUniqueWork(workName(it))
+            cancelled += it
             cancelJob(it)
         }
         val idSet = ids.toSet()
@@ -193,8 +226,18 @@ class Downloads(
     }
 
     companion object {
-        const val TAG = "download"
         const val KEY_EPISODE_ID = "episodeId"
+
+        /** Lanes of queued downloads, each worked through by one [DownloadWorker]; stored in `workId`. */
+        const val LANE_AUTO = "auto"
+        const val LANE_MANUAL = "manual"
+
+        private const val RUNNER_TAG = "download-runner"
+
+        /** Tag of the per-episode download jobs of earlier builds. */
+        private const val LEGACY_TAG = "download"
+
+        fun runnerName(lane: String) = "downloads-$lane"
 
         /**
          * Download jobs use ids from here up; WorkManager is configured to keep
@@ -217,7 +260,5 @@ class Downloads(
             DownloadStatus.QUEUED -> automatic
             DownloadStatus.FAILED, DownloadStatus.CANCELLED, null -> false
         }
-
-        fun workName(episodeId: Long) = "download-$episodeId"
     }
 }

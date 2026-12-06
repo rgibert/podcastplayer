@@ -17,8 +17,12 @@ import kotlin.math.sqrt
  *
  * Feed mono samples at [SAMPLE_RATE] with [push], then call [finish]. Quiet frames hash to 0,
  * which [RepeatMatcher] treats as "no information", so silence never matches silence.
+ *
+ * To resume an interrupted run, pass the hashes made so far as [resume] and, before pushing
+ * audio that starts somewhat earlier than where they end, call [startAt] with the index of the
+ * hash that audio's first hash stands for. Hashes already in [resume] aren't made again.
  */
-class Fingerprinter {
+class Fingerprinter(resume: IntArray? = null) {
     private val ring = FloatArray(FRAME)
     private var pos = 0
     private var filled = 0
@@ -29,8 +33,28 @@ class Fingerprinter {
     private val energies = FloatArray(BANDS)
     private var previous: FloatArray? = null
 
-    private var out = IntArray(4096)
-    private var count = 0
+    private var out = resume?.copyOf(maxOf(4096, resume.size * 2)) ?: IntArray(4096)
+    private var count = resume?.size ?: 0
+
+    /** Index of the next hash this instance makes; below [count] while catching up on a resume. */
+    private var nextIndex = 0
+
+    /** Hashes made (or resumed) so far. */
+    val size: Int get() = count
+
+    /**
+     * Sets where the audio pushed next sits: its first hash stands for hash [index]. Hashes the
+     * resumed run already has are skipped; if [index] is past them, the gap is filled with
+     * "quiet" hashes, which never match anything.
+     */
+    fun startAt(index: Int) {
+        require(index >= 0)
+        nextIndex = index
+        while (count < index) append(0)
+    }
+
+    /** A copy of the hashes so far, for saving a resume point. */
+    fun snapshot(): IntArray = out.copyOf(count)
 
     fun push(samples: FloatArray, n: Int = samples.size) {
         for (k in 0 until n) {
@@ -76,7 +100,8 @@ class Fingerprinter {
             if (hash == 0) hash = 1 // 0 is reserved for "quiet"
         }
         energies.copyInto(prev)
-        append(hash)
+        // While catching up after a resume, the hash is already known.
+        if (nextIndex++ >= count) append(hash)
     }
 
     private fun append(h: Int) {
@@ -107,6 +132,12 @@ class Fingerprinter {
         fun timeMs(index: Int): Long = (index.toLong() + 1) * HOP_MS + (FRAME / 2) * 1000L / SAMPLE_RATE - HOP_MS / 2
 
         fun indexAt(ms: Long): Int = ((ms - timeMs(0)) / HOP_MS).toInt().coerceAtLeast(0)
+
+        /**
+         * Index of the first hash made from audio starting at [ms] (its first hash is hash 0 of a
+         * fresh run shifted by [ms]), rounded to the nearest hop.
+         */
+        fun firstIndexFrom(ms: Long): Int = ((ms + HOP_MS / 2) / HOP_MS).toInt().coerceAtLeast(0)
 
         fun toBytes(hashes: IntArray): ByteArray {
             val buf = ByteBuffer.allocate(hashes.size * 4).order(ByteOrder.LITTLE_ENDIAN)

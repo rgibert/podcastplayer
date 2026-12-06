@@ -151,8 +151,14 @@ data class DownloadEntity(
     val etag: String? = null,
     val attempts: Int = 0,
     val errorMessage: String? = null,
+    /**
+     * What runs the download: `job:<id>` for a user-initiated job, or the WorkManager lane
+     * ([ca.gibert.podcastplayer.download.Downloads.LANE_AUTO] or `LANE_MANUAL`) whose runner picks it up.
+     */
     val workId: String? = null,
     val completedAt: Long? = null,
+    /** When it was queued; runners take queued downloads in this order. */
+    @ColumnInfo(defaultValue = "0") val queuedAt: Long = 0,
 )
 
 @Entity(
@@ -349,4 +355,58 @@ class AdCatalogEntity(
     val firstSeenAt: Long,
     val lastSeenAt: Long,
     val matchCount: Int = 0,
+)
+
+enum class AdCheckState { WAITING, RUNNING, FAILED }
+
+/**
+ * An episode waiting for, going through, or failed in an ad check. The row is deleted once the
+ * check is done (the episode then has a fingerprint). One [ca.gibert.podcastplayer.adskip.AdAnalysisWorker]
+ * works through the waiting rows, [manual] ones first.
+ */
+@Entity(
+    tableName = "ad_checks",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["episodeId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+class AdCheckEntity(
+    @PrimaryKey val episodeId: Long,
+    val state: AdCheckState,
+    /** Asked for by the user: runs before automatic checks, even if the podcast's skipping is off. */
+    val manual: Boolean,
+    val requestedAt: Long,
+    /** 0..1 while running; kept while waiting after being interrupted. */
+    val progress: Float = 0f,
+    val error: String? = null,
+    /** Hashes fingerprinted so far, so an interrupted check resumes instead of starting over. */
+    val partialHashes: ByteArray? = null,
+    /** Size of the audio file [partialHashes] came from; a different file starts over. */
+    val partialFileSize: Long? = null,
+)
+
+/** An ad check as the UI shows it (without the partial fingerprint). */
+data class AdCheckStatus(
+    val episodeId: Long,
+    val state: AdCheckState,
+    val manual: Boolean,
+    val progress: Float,
+    val error: String?,
+)
+
+/** An ad check with what the Ad detection screen lists with it, from one query. */
+data class AdCheckJob(
+    val episodeId: Long,
+    val state: AdCheckState,
+    val manual: Boolean,
+    val progress: Float,
+    val error: String?,
+    val episodeTitle: String,
+    val podcastTitle: String,
+    val ads: Int,
 )

@@ -67,6 +67,10 @@
             android:name=".download.DownloadCancelReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".adskip.AdCheckCancelReceiver"
+            android:exported="false" />
+
         <!-- WorkManager is configured by PodcastPlayerApp (Configuration.Provider). -->
         <provider
             android:name="androidx.startup.InitializationProvider"
