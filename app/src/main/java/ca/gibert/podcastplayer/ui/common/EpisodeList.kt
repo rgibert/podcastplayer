@@ -102,14 +102,21 @@ fun EpisodeList(
 ) {
     val c = LocalContainer.current
     val ctx = rememberEpisodeListContext()
-    var selected by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    // Selection survives bulk actions; episodes an action removed from this
+    // list (e.g. archived) simply drop out of the visible selection.
+    val visibleIds = remember(episodes) { episodes.mapTo(HashSet()) { it.episode.id } }
+    val selected = selectedIds.filter { it in visibleIds }
     val selectedSet = selected.toSet()
+    fun toggle(id: Long) {
+        selectedIds = if (id in selectedSet) selected - id else selected + id
+    }
 
     Column(modifier) {
         if (selected.isNotEmpty()) {
             SelectionBar(
                 count = selected.size,
-                onClose = { selected = emptyList() },
+                onClose = { selectedIds = emptyList() },
                 onAction = { action ->
                     val ids = selected
                     when (action) {
@@ -120,7 +127,6 @@ fun EpisodeList(
                         BulkAction.MARK_UNPLAYED -> c.actions.markUnplayed(ids)
                         BulkAction.ARCHIVE -> c.actions.archive(ids)
                     }
-                    selected = emptyList()
                 },
             )
         }
@@ -136,12 +142,12 @@ fun EpisodeList(
                     selectionMode = selected.isNotEmpty(),
                     onClick = {
                         if (selected.isNotEmpty()) {
-                            selected = if (id in selectedSet) selected - id else selected + id
+                            toggle(id)
                         } else {
                             onOpen(id)
                         }
                     },
-                    onLongClick = { selected = if (id in selectedSet) selected - id else selected + id },
+                    onLongClick = { toggle(id) },
                     onPlayPause = {
                         if (ctx.playingId == id && ctx.isPlaying) c.player.pause() else c.actions.play(id)
                     },
