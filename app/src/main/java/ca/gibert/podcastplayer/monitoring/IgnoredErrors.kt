@@ -1,6 +1,8 @@
 package ca.gibert.podcastplayer.monitoring
 
 import io.sentry.SentryEvent
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 /**
@@ -9,25 +11,33 @@ import java.net.UnknownHostException
  * - DNS failures (`Unable to resolve host "x": No address associated with hostname`): the
  *   phone is offline, on a captive portal, or the feed's domain is gone. They still leave a
  *   breadcrumb and the user still sees an error; they just don't become Sentry issues.
+ * - Timeouts (`SocketTimeoutException`, or OkHttp's `InterruptedIOException("timeout")` when a
+ *   call's overall deadline passes): a slow server or a weak signal. Same treatment as DNS.
  *
  * Applied globally through `beforeSend`, so it covers every capture path (ErrorReports,
  * direct `Sentry.captureException` calls, and the SDK's own integrations).
  */
 object IgnoredErrors {
     private const val DNS_MESSAGE = "Unable to resolve host"
+    private const val TIMEOUT_MESSAGE = "timeout"
 
     fun isIgnored(e: Throwable): Boolean =
-        generateSequence(e) { t -> t.cause?.takeIf { it !== t } }.take(10).any(::isDnsFailure)
+        generateSequence(e) { t -> t.cause?.takeIf { it !== t } }.take(10).any { isDnsFailure(it) || isTimeout(it) }
 
     /** For `SentryOptions.beforeSend`: returns null to drop the event. */
     fun filter(event: SentryEvent): SentryEvent? {
         event.throwable?.let { if (isIgnored(it)) return null }
-        val dnsInExceptions = event.exceptions.orEmpty().any {
-            it.type == "UnknownHostException" || it.value?.startsWith(DNS_MESSAGE) == true
+        val ignoredInExceptions = event.exceptions.orEmpty().any {
+            it.type == "UnknownHostException" || it.value?.startsWith(DNS_MESSAGE) == true ||
+                it.type == "SocketTimeoutException" ||
+                (it.type == "InterruptedIOException" && it.value == TIMEOUT_MESSAGE)
         }
-        return if (dnsInExceptions) null else event
+        return if (ignoredInExceptions) null else event
     }
 
     private fun isDnsFailure(t: Throwable): Boolean =
         t is UnknownHostException || t.message?.startsWith(DNS_MESSAGE) == true
+
+    private fun isTimeout(t: Throwable): Boolean =
+        t is SocketTimeoutException || (t is InterruptedIOException && t.message == TIMEOUT_MESSAGE)
 }

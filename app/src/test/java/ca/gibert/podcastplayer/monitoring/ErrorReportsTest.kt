@@ -3,6 +3,7 @@ package ca.gibert.podcastplayer.monitoring
 import ca.gibert.podcastplayer.data.HttpStatusException
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.test.AfterTest
@@ -54,14 +55,14 @@ class ErrorReportsTest {
 
     @Test
     fun throttlesRepeatedNetworkErrorsPerHost() {
-        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://a.example/rss")
-        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://a.example/rss")
-        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://b.example/rss")
+        ErrorReports.handled(ConnectException(), "feed_refresh", "https://a.example/rss")
+        ErrorReports.handled(ConnectException(), "feed_refresh", "https://a.example/rss")
+        ErrorReports.handled(ConnectException(), "feed_refresh", "https://b.example/rss")
         assertEquals(listOf("a.example", "b.example"), captured.map { it.tags["host"] })
         assertEquals(3, breadcrumbs.size)
 
         now += ErrorReports.NETWORK_THROTTLE_MS
-        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://a.example/rss")
+        ErrorReports.handled(ConnectException(), "feed_refresh", "https://a.example/rss")
         assertEquals(3, captured.size)
     }
 
@@ -110,5 +111,12 @@ class ErrorReportsTest {
         ErrorReports.handled(RuntimeException("wrapped", dns), "download", "https://anchor.fm/a.mp3")
         assertTrue(captured.isEmpty())
         assertEquals(2, breadcrumbs.size)
+    }
+
+    @Test
+    fun timeoutsOnlyLeaveABreadcrumb() {
+        ErrorReports.handled(SocketTimeoutException("timeout"), "discover_trending", "https://itunes.apple.com/x")
+        assertTrue(captured.isEmpty())
+        assertEquals(1, breadcrumbs.size)
     }
 }
