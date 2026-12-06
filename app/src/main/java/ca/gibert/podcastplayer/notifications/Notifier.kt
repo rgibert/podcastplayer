@@ -13,10 +13,10 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.work.WorkManager
 import ca.gibert.podcastplayer.MainActivity
 import ca.gibert.podcastplayer.R
-import java.util.UUID
+import ca.gibert.podcastplayer.download.DownloadCancelReceiver
+import ca.gibert.podcastplayer.download.Downloads
 
 data class NewEpisodeNotice(val episodeId: Long, val podcastTitle: String, val episodeTitle: String)
 
@@ -32,8 +32,13 @@ class Notifier(private val context: Context) {
         )
     }
 
-    fun downloadProgress(title: String, bytes: Long, total: Long?, workId: UUID): Notification {
-        val cancel = WorkManager.getInstance(context).createCancelPendingIntent(workId)
+    fun downloadProgress(title: String, bytes: Long, total: Long?, episodeId: Long): Notification {
+        val cancel = PendingIntent.getBroadcast(
+            context,
+            (episodeId % Int.MAX_VALUE).toInt(),
+            Intent(context, DownloadCancelReceiver::class.java).putExtra(Downloads.KEY_EPISODE_ID, episodeId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val builder = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -50,6 +55,21 @@ class Notifier(private val context: Context) {
             builder.setProgress(0, 0, true)
         }
         return builder.build()
+    }
+
+    /** Posts or updates a download's progress (downloads that aren't user-initiated jobs). */
+    @SuppressLint("MissingPermission")
+    fun showDownloadProgress(notificationId: Int, notification: Notification) {
+        if (!canNotify()) return
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked in between: progress still shows in the app.
+        }
+    }
+
+    fun cancelDownloadProgress(notificationId: Int) {
+        NotificationManagerCompat.from(context).cancel(notificationId)
     }
 
     @SuppressLint("MissingPermission")

@@ -24,7 +24,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 - **Playback:** AndroidX Media3 1.5 (ExoPlayer + MediaSessionService, OkHttp data source)
 - **Persistence:** Room 2.6 via KSP (podcasts, settings, episodes, queue, downloads); Preferences DataStore (settings)
 - **Background work:** WorkManager (feed refresh, downloads, auto-download, cleanup)
-- **Downloads:** Custom downloader. One WorkManager job per episode (unique work `download-<id>`), using OkHttp with HTTP Range resume. It writes to app-specific storage and tracks progress in the Room `downloads` table. Runs as dataSync foreground work, with a progress notification.
+- **Downloads:** Custom downloader. One WorkManager job per episode (unique work `download-<id>`), using OkHttp with HTTP Range resume. It writes to app-specific storage and tracks progress in the Room `downloads` table. No foreground service: on Android 14+ a download the user starts runs as a user-initiated data transfer job (`DownloadJobService`); everything else (older Android, automatic downloads, or when the system won't schedule the job) is ordinary WorkManager work that resumes where it left off if stopped. Both show a progress notification with a Cancel action.
 - **Networking:** OkHttp + kotlinx.serialization; RSS parsing via a streaming XmlPullParser
 - **Images:** Coil 2; Palette for the artwork-tinted player and headers
 - **Up Next drag and drop:** sh.calvin.reorderable
