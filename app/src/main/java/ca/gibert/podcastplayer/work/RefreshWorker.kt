@@ -22,6 +22,8 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val container = (applicationContext as PodcastPlayerApp).container
         return try {
             container.podcasts.refreshAll(notify = true)
+            // Link new episodes to their videos on the shows' YouTube channels (reports its own errors).
+            container.youtube.matchAllChannels()
             // Catch up on ad checks that should have run (interrupted, or a fingerprint format change).
             try {
                 container.adSkipRepository.checkAllDownloaded()

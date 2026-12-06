@@ -8,9 +8,11 @@ import ca.gibert.podcastplayer.data.db.EpisodeSort
 import ca.gibert.podcastplayer.data.db.LibraryOrderEntity
 import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
+import ca.gibert.podcastplayer.data.db.YouTubeLinkSource
 import ca.gibert.podcastplayer.data.repo.Library
 import ca.gibert.podcastplayer.data.settings.LibrarySort
 import ca.gibert.podcastplayer.data.settings.PlaybackEffects
+import ca.gibert.podcastplayer.youtube.YouTubeIds
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.Base64
@@ -69,6 +71,9 @@ data class BackupPodcastSettings(
     /** Auto-archive title regex; null (omitted) when off. */
     val autoArchiveRegex: String? = null,
     val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
+    /** YouTube channel id; null (omitted) when off. */
+    val youtubeChannelId: String? = null,
+    val youtubeChannelTitle: String? = null,
 ) {
     fun toEntity(podcastId: Long): PodcastSettingsEntity {
         val defaults = PodcastSettingsEntity(podcastId = podcastId)
@@ -87,6 +92,8 @@ data class BackupPodcastSettings(
             showArchived = showArchived,
             autoArchiveRegex = autoArchiveRegex?.takeIf { it.isNotBlank() },
             adSkipMode = adSkipMode,
+            youtubeChannelId = youtubeChannelId?.takeIf(YouTubeIds::isChannelId),
+            youtubeChannelTitle = youtubeChannelTitle.takeIf { youtubeChannelId != null },
         )
     }
 
@@ -105,6 +112,8 @@ data class BackupPodcastSettings(
             showArchived = s.showArchived,
             autoArchiveRegex = s.autoArchiveRegex?.takeIf { it.isNotBlank() },
             adSkipMode = s.adSkipMode,
+            youtubeChannelId = s.youtubeChannelId,
+            youtubeChannelTitle = s.youtubeChannelTitle,
         )
     }
 }
@@ -191,6 +200,9 @@ data class BackupEpisode(
     val lastPlayedAt: Long? = null,
     val playedAt: Long? = null,
     val archived: Boolean = false,
+    /** A YouTube link the user chose (or removed), or one matched from the channel. Absent when none. */
+    val youtubeLinkSource: YouTubeLinkSource? = null,
+    val youtubeVideoId: String? = null,
 ) {
     /** When this state was last changed, or 0 if never. */
     val changedAt: Long get() = maxOf(lastPlayedAt ?: 0, playedAt ?: 0)
@@ -205,6 +217,8 @@ data class BackupEpisode(
             lastPlayedAt = e.lastPlayedAt,
             playedAt = e.playedAt,
             archived = e.archived,
+            youtubeLinkSource = e.youtubeLinkSource,
+            youtubeVideoId = e.youtubeVideoId,
         )
     }
 }
@@ -261,6 +275,18 @@ object BackupCodec {
     fun restoredEffects(local: PlaybackEffects, backup: BackupPlaybackEffects?): PlaybackEffects? {
         if (backup == null || local != PlaybackEffects()) return null
         return backup.toEffects().takeIf { it != local }
+    }
+
+    /**
+     * The YouTube link to restore onto [local], or null to keep its own: only onto an episode
+     * with no link choice of its own, and only a valid one.
+     */
+    fun restoredYouTubeLink(local: EpisodeEntity, backup: BackupEpisode): Pair<String?, YouTubeLinkSource>? {
+        if (local.youtubeLinkSource != null) return null
+        return when (val source = backup.youtubeLinkSource ?: return null) {
+            YouTubeLinkSource.REMOVED -> null to source
+            else -> backup.youtubeVideoId?.takeIf(YouTubeIds::isVideoId)?.let { it to source }
+        }
     }
 
     /**

@@ -59,12 +59,14 @@ import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.common.rememberEpisodeListContext
+import ca.gibert.podcastplayer.ui.youtube.YouTubeSection
 
 @Composable
 fun EpisodeDetailScreen(
     episodeId: Long,
     onBack: () -> Unit,
     onOpenPodcast: (Long) -> Unit,
+    onOpenComments: (Long) -> Unit,
 ) {
     val c = LocalContainer.current
     val item by remember(episodeId) { c.podcasts.episode(episodeId) }.collectAsStateWithLifecycle(null)
@@ -160,6 +162,7 @@ fun EpisodeDetailScreen(
             EpisodeAdsSection(ep) { ms ->
                 if (ctx.playingId == e.id) c.player.seekTo(ms) else c.player.play(e.id, startPositionMs = ms)
             }
+            YouTubeSection(e, onOpenComments = { onOpenComments(e.id) })
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
@@ -192,12 +195,18 @@ private fun ActionButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 /** HTML show notes with clickable links and hh:mm:ss timestamps that seek. */
 @Composable
 fun ShowNotes(html: String, onSeek: (Long) -> Unit) {
+    val spanned = remember(html) { ShowNotesFormatter.format(html) }
+    LinkedText(spanned, onSeek)
+}
+
+/** Formatted text whose web links open in the browser and `seek:` links call [onSeek] (millis). */
+@Composable
+fun LinkedText(spanned: Spanned, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val linkColor = MaterialTheme.colorScheme.primary.toArgb()
     val bodySize = MaterialTheme.typography.bodyMedium.fontSize.value
-    val spanned = remember(html) { ShowNotesFormatter.format(html) }
     AndroidView(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         factory = { context ->
             TextView(context).apply {
                 movementMethod = LinkMovementMethod.getInstance()
@@ -252,6 +261,30 @@ object ShowNotesFormatter {
         }
         return sb.toString()
     }
+
+    private val webUrl = Regex("""\bhttps?://[^\s<>"]+""")
+
+    /** Escapes plain text for [HtmlCompat.fromHtml]. */
+    fun escapeHtml(text: String): String =
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+    /** Plain text (a comment) as HTML: escaped, web links and timestamps linked, line breaks kept. */
+    fun plainToHtml(text: String): String {
+        val sb = StringBuilder()
+        var last = 0
+        for (m in webUrl.findAll(text)) {
+            // Leave trailing punctuation out of the link ("see https://x.com/a.").
+            val url = m.value.trimEnd('.', ',', ')', '!', '?', ';', ':', '\'')
+            sb.append(escapeHtml(text.substring(last, m.range.first)))
+            sb.append("<a href=\"").append(escapeHtml(url)).append("\">").append(escapeHtml(url)).append("</a>")
+            last = m.range.first + url.length
+        }
+        sb.append(escapeHtml(text.substring(last)))
+        return linkTimestamps(sb.toString()).replace("\n", "<br>")
+    }
+
+    fun formatPlain(text: String): Spanned =
+        HtmlCompat.fromHtml(plainToHtml(text), HtmlCompat.FROM_HTML_MODE_COMPACT)
 
     fun format(html: String): Spanned {
         // Plain-text notes: keep line breaks.

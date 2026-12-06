@@ -48,6 +48,7 @@ fun NewReleasesScreen(snackbar: SnackbarHostState, onBack: () -> Unit, onOpenEpi
                             snackbar.showSnackbar("Refresh failed: ${it.message}")
                         }
                     refreshing = false
+                    c.appScope.launch { c.youtube.matchAllChannels() }
                 }
             },
             modifier = Modifier.fillMaxSize().padding(padding),

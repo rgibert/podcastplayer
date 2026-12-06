@@ -55,6 +55,10 @@ interface PodcastDao {
 
     @Upsert
     suspend fun upsertSettings(settings: PodcastSettingsEntity)
+
+    /** Settings of podcasts that have a YouTube channel set. */
+    @Query("SELECT * FROM podcast_settings WHERE youtubeChannelId IS NOT NULL")
+    suspend fun settingsWithYouTubeChannel(): List<PodcastSettingsEntity>
 }
 
 @Dao
@@ -122,7 +126,7 @@ interface EpisodeDao {
             enclosureUrl = :enclosureUrl, enclosureType = :enclosureType,
             enclosureLength = :enclosureLength, imageUrl = :imageUrl,
             episodeNumber = :episodeNumber, seasonNumber = :seasonNumber,
-            chaptersUrl = :chaptersUrl
+            chaptersUrl = :chaptersUrl, link = :link
         WHERE podcastId = :podcastId AND guid = :guid
         """,
     )
@@ -139,7 +143,31 @@ interface EpisodeDao {
         episodeNumber: Int?,
         seasonNumber: Int?,
         chaptersUrl: String?,
+        link: String?,
     )
+
+    @Query("UPDATE episodes SET youtubeVideoId = :videoId, youtubeLinkSource = :source WHERE id = :id")
+    suspend fun setYouTubeLink(id: Long, videoId: String?, source: YouTubeLinkSource?)
+
+    /** Drops [podcastId]'s channel matches (the channel changed or was turned off); the user's own links stay. */
+    @Query("UPDATE episodes SET youtubeVideoId = NULL, youtubeLinkSource = NULL WHERE podcastId = :podcastId AND youtubeLinkSource = 'CHANNEL'")
+    suspend fun clearChannelMatches(podcastId: Long)
+
+    /** [podcastId]'s episodes that a channel match could still link: no link of the user's and none matched yet. */
+    @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND youtubeLinkSource IS NULL AND pubDate >= :since")
+    suspend fun unlinkedForPodcast(podcastId: Long, since: Long): List<EpisodeEntity>
+
+    /** Video ids already matched for [podcastId], so a video isn't matched to two episodes. */
+    @Query("SELECT youtubeVideoId FROM episodes WHERE podcastId = :podcastId AND youtubeVideoId IS NOT NULL")
+    suspend fun linkedVideoIds(podcastId: Long): List<String>
+
+    /** [podcastId]'s feed `<link>`s, so channel matching skips videos the feed already links. */
+    @Query("SELECT link FROM episodes WHERE podcastId = :podcastId AND link IS NOT NULL")
+    suspend fun linksForPodcast(podcastId: Long): List<String>
+
+    /** Episodes with a YouTube link of the user's or the channel's, for the backup file. */
+    @Query("SELECT * FROM episodes WHERE youtubeLinkSource IS NOT NULL")
+    suspend fun withYouTubeLink(): List<EpisodeEntity>
 
     @Query("UPDATE episodes SET positionMs = :positionMs, playedState = :state, lastPlayedAt = :now WHERE id = :id")
     suspend fun updateProgress(id: Long, positionMs: Long, state: PlayedState, now: Long)
