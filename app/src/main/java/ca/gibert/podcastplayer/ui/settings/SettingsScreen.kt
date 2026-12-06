@@ -74,7 +74,7 @@ fun SettingsScreen(
     var importProblems by remember { mutableStateOf<OpmlImportResult?>(null) }
     val syncStatus by c.syncPrefs.status.collectAsStateWithLifecycle()
     val backupSyncSummary = listOfNotNull(
-        if (syncStatus.backupUri != null) "Backup file set" else null,
+        if (syncStatus.backupUri != null) syncStatus.backupName?.let { "Backing up to $it" } ?: "Backup file set" else null,
         when (syncStatus.provider) {
             SyncProviderType.NONE -> null
             SyncProviderType.GPODDER -> "Syncing with gPodder"

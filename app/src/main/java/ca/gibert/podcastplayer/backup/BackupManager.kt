@@ -104,6 +104,9 @@ class BackupManager(
             try {
                 write(uri)
                 prefs.recordBackup(clock(), null)
+                // Providers can rename a new file (e.g. "backup (1).json") or only report the name
+                // once it has content, so refresh the stored name after a successful write.
+                displayName(uri)?.let(prefs::updateBackupName)
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -132,16 +135,13 @@ class BackupManager(
         }
     }
 
-    /** Display name of the chosen backup file, for the settings screen. */
-    suspend fun backupFileName(): String? {
-        val uri = prefs.backupUri?.let(Uri::parse) ?: return null
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
-                }
-            }.getOrNull() ?: uri.lastPathSegment
-        }
+    /** Display name of a document as its provider reports it, or null if it won't say. */
+    suspend fun displayName(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     /**

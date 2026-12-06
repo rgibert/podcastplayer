@@ -57,13 +57,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val BACKUP_FILE_NAME = "podcast-player-backup.json"
+
 @Composable
 fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
     val c = LocalContainer.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by c.syncPrefs.status.collectAsStateWithLifecycle()
-    var fileName by remember { mutableStateOf<String?>(null) }
     var backingUp by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf<String?>(null) }
     var restoreProblems by remember { mutableStateOf<RestoreResult?>(null) }
@@ -71,7 +72,11 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
     var signInFor by remember { mutableStateOf<SyncProviderType?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
 
-    LaunchedEffect(status.backupUri) { fileName = c.backup.backupFileName() }
+    // Older installs saved only the URI: fill in the name once if the provider can tell us.
+    LaunchedEffect(status.backupUri) {
+        val uri = status.backupUri ?: return@LaunchedEffect
+        if (status.backupName == null) c.backup.displayName(Uri.parse(uri))?.let(c.syncPrefs::updateBackupName)
+    }
 
     fun backupNow() {
         c.appScope.launch {
@@ -93,9 +98,13 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
         c.syncPrefs.backupUri?.let { old ->
             if (old != uri.toString()) runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(old), flags) }
         }
-        c.syncPrefs.backupUri = uri.toString()
-        c.syncPrefs.autoBackup = true
-        backupNow()
+        c.appScope.launch {
+            // Fall back to the name we suggested if the provider can't report one yet.
+            val name = c.backup.displayName(uri) ?: BACKUP_FILE_NAME
+            c.syncPrefs.setBackupFile(uri.toString(), name)
+            c.syncPrefs.autoBackup = true
+            backupNow()
+        }
     }
 
     val restoreFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -147,8 +156,8 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
             )
             ClickRow(
                 "Backup file",
-                subtitle = if (status.backupUri == null) "Not set. Tap to choose where to save it" else fileName ?: "Chosen",
-            ) { chooseFile.launch("podcast-player-backup.json") }
+                subtitle = if (status.backupUri == null) "Not set. Tap to choose where to save it" else status.backupName ?: "Chosen",
+            ) { chooseFile.launch(BACKUP_FILE_NAME) }
             SwitchRow(
                 "Back up daily",
                 status.autoBackup && status.backupUri != null,
@@ -164,7 +173,7 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
                     else -> null
                 },
             ) {
-                if (status.backupUri == null) chooseFile.launch("podcast-player-backup.json") else if (!backingUp) backupNow()
+                if (status.backupUri == null) chooseFile.launch(BACKUP_FILE_NAME) else if (!backingUp) backupNow()
             }
             ClickRow("Restore from file", subtitle = restoring ?: "Adds what's in the backup; nothing is deleted") {
                 if (restoring == null) restoreFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))

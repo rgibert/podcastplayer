@@ -17,6 +17,8 @@ data class SyncStatus(
     val lastSyncAt: Long? = null,
     val lastSyncError: String? = null,
     val backupUri: String? = null,
+    /** Display name of the backup file, saved when it's chosen so it doesn't depend on the provider answering later. */
+    val backupName: String? = null,
     val autoBackup: Boolean = false,
     val lastBackupAt: Long? = null,
     val lastBackupError: String? = null,
@@ -124,9 +126,24 @@ class SyncPrefs(context: Context) {
 
     // ---- Backup file ----
 
-    var backupUri: String?
+    val backupUri: String?
         get() = prefs.getString(KEY_BACKUP_URI, null)
-        set(value) = prefs.edit().apply { if (value == null) remove(KEY_BACKUP_URI) else putString(KEY_BACKUP_URI, value) }.apply()
+
+    val backupName: String?
+        get() = prefs.getString(KEY_BACKUP_NAME, null)
+
+    /** Sets (or with null, clears) the backup file and its display name together. */
+    fun setBackupFile(uri: String?, name: String?) {
+        prefs.edit().apply {
+            if (uri == null) remove(KEY_BACKUP_URI) else putString(KEY_BACKUP_URI, uri)
+            if (uri == null || name == null) remove(KEY_BACKUP_NAME) else putString(KEY_BACKUP_NAME, name)
+        }.apply()
+    }
+
+    /** Updates the stored display name, e.g. when the provider renamed the file on creation. */
+    fun updateBackupName(name: String) {
+        if (name != backupName) prefs.edit().putString(KEY_BACKUP_NAME, name).apply()
+    }
 
     var autoBackup: Boolean
         get() = prefs.getBoolean(KEY_AUTO_BACKUP, false)
@@ -145,6 +162,7 @@ class SyncPrefs(context: Context) {
         lastSyncAt = prefs.getLong(KEY_LAST_SYNC, 0).takeIf { it > 0 },
         lastSyncError = prefs.getString(KEY_LAST_SYNC_ERROR, null),
         backupUri = prefs.getString(KEY_BACKUP_URI, null),
+        backupName = prefs.getString(KEY_BACKUP_NAME, null),
         autoBackup = prefs.getBoolean(KEY_AUTO_BACKUP, false),
         lastBackupAt = prefs.getLong(KEY_LAST_BACKUP, 0).takeIf { it > 0 },
         lastBackupError = prefs.getString(KEY_LAST_BACKUP_ERROR, null),
@@ -162,6 +180,7 @@ class SyncPrefs(context: Context) {
         const val KEY_LAST_SYNC = "last_sync_at"
         const val KEY_LAST_SYNC_ERROR = "last_sync_error"
         const val KEY_BACKUP_URI = "backup_uri"
+        const val KEY_BACKUP_NAME = "backup_name"
         const val KEY_AUTO_BACKUP = "auto_backup"
         const val KEY_LAST_BACKUP = "last_backup_at"
         const val KEY_LAST_BACKUP_ERROR = "last_backup_error"
