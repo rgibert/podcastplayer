@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
@@ -98,7 +98,7 @@ private data class Tab(val route: String, val label: String, val selected: Image
 
 private val tabs = listOf(
     Tab(Routes.PODCASTS, "Podcasts", Icons.Filled.GridView, Icons.Outlined.GridView),
-    Tab(Routes.NEW, "New Releases", Icons.Filled.NewReleases, Icons.Outlined.NewReleases),
+    Tab(Routes.UP_NEXT, "Up Next", Icons.AutoMirrored.Filled.PlaylistPlay, Icons.AutoMirrored.Outlined.PlaylistPlay),
     Tab(Routes.DISCOVER, "Discover", Icons.Filled.Search, Icons.Outlined.Search),
     Tab(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person),
 )
@@ -201,7 +201,11 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                     )
                 }
                 composable(Routes.NEW) {
-                    NewReleasesScreen(snackbar, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+                    NewReleasesScreen(
+                        snackbar,
+                        onBack = { nav.popBackStack() },
+                        onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                    )
                 }
                 composable(Routes.DISCOVER) {
                     DiscoverScreen(onPreview = { url, title -> nav.navigate(Routes.preview(url, title)) })
@@ -211,7 +215,7 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                         snackbar = snackbar,
                         onInProgress = { nav.navigate(Routes.IN_PROGRESS) },
                         onDownloads = { nav.navigate(Routes.DOWNLOADS) },
-                        onUpNext = { nav.navigate(Routes.UP_NEXT) },
+                        onNewReleases = { nav.navigate(Routes.NEW) },
                         onBackupSync = { nav.navigate(Routes.BACKUP_SYNC) },
                     )
                 }
@@ -250,7 +254,7 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                     )
                 }
                 composable(Routes.UP_NEXT) {
-                    ScreenScaffold(title = "Up Next", onBack = { nav.popBackStack() }) { inner ->
+                    ScreenScaffold(title = "Up Next") { inner ->
                         UpNextList(
                             onOpenEpisode = { nav.navigate(Routes.episode(it)) },
                             modifier = Modifier.padding(inner),

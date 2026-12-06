@@ -31,12 +31,12 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewReleasesScreen(snackbar: SnackbarHostState, onOpenEpisode: (Long) -> Unit) {
+fun NewReleasesScreen(snackbar: SnackbarHostState, onBack: () -> Unit, onOpenEpisode: (Long) -> Unit) {
     val c = LocalContainer.current
     val scope = rememberCoroutineScope()
     val episodes by remember { c.podcasts.newReleases() }.collectAsStateWithLifecycle(null)
     var refreshing by remember { mutableStateOf(false) }
-    ScreenScaffold(title = "New Releases") { padding ->
+    ScreenScaffold(title = "New Releases", onBack = onBack) { padding ->
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
