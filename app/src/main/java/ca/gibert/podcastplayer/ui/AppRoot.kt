@@ -1,6 +1,8 @@
 package ca.gibert.podcastplayer.ui
 
 import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +39,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -297,9 +301,25 @@ private fun NavHostController.activeTabRoute(): String =
         .firstOrNull { route -> runCatching { getBackStackEntry(route) }.isSuccess }
         ?: Routes.PODCASTS
 
+/**
+ * Asks for the notification permission once per install. The composable runs on every
+ * activity creation (reopening the app, process death, config changes), so the "already
+ * asked" flag is persisted; a denial is respected rather than re-prompted on each launch.
+ */
 @Composable
 private fun RequestNotificationPermission() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    LaunchedEffect(Unit) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        val prefs = context.getSharedPreferences(PERMISSION_PREFS, Context.MODE_PRIVATE)
+        if (granted || prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)) return@LaunchedEffect
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
+        launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
 }
+
+private const val PERMISSION_PREFS = "permissions"
+private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
