@@ -105,7 +105,8 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
     val snackbar = remember { SnackbarHostState() }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     val backStack by nav.currentBackStackEntryAsState()
-    val currentRoute = backStack?.destination?.route
+    // The tab whose stack is showing: its root may sit below a subsection.
+    val activeTab = remember(backStack) { nav.activeTabRoute() }
 
     RequestNotificationPermission()
 
@@ -132,10 +133,17 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                     MiniPlayer(onExpand = { playerExpanded = true })
                     NavigationBar {
                         tabs.forEach { tab ->
-                            val selected = currentRoute == tab.route
+                            val selected = activeTab == tab.route
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { nav.navigateToTab(tab.route) },
+                                onClick = {
+                                    if (selected) {
+                                        // Reselecting the tab returns to its main page.
+                                        nav.popBackStack(tab.route, inclusive = false)
+                                    } else {
+                                        nav.navigateToTab(tab.route)
+                                    }
+                                },
                                 icon = { Icon(if (selected) tab.selected else tab.unselected, contentDescription = null) },
                                 label = { Text(tab.label) },
                             )
@@ -278,6 +286,16 @@ private fun NavHostController.navigateToTab(route: String) {
         restoreState = true
     }
 }
+
+/**
+ * The route of the tab the back stack belongs to. Switching tabs pops back to the start
+ * destination, so at most one other tab sits on the stack; with none, it's the start tab.
+ */
+private fun NavHostController.activeTabRoute(): String =
+    tabs.map { it.route }
+        .filter { it != Routes.PODCASTS }
+        .firstOrNull { route -> runCatching { getBackStackEntry(route) }.isSuccess }
+        ?: Routes.PODCASTS
 
 @Composable
 private fun RequestNotificationPermission() {
