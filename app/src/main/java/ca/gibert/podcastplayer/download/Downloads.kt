@@ -1,7 +1,13 @@
 package ca.gibert.podcastplayer.download
 
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import android.webkit.MimeTypeMap
+import androidx.annotation.RequiresApi
 import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -16,15 +22,23 @@ import ca.gibert.podcastplayer.data.db.DownloadStatus
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.settings.AutoDelete
 import ca.gibert.podcastplayer.data.settings.SettingsStore
+import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Custom episode downloader front end. Each episode is one unique WorkManager
- * job ("download-<episodeId>") running [DownloadWorker]; state lives in the
- * Room `downloads` table so the UI just observes the database.
+ * Custom episode downloader front end. State lives in the Room `downloads`
+ * table so the UI just observes the database. Each episode runs one of two ways:
+ *
+ * - On Android 14+, a download the user asked for is a user-initiated data
+ *   transfer job ([DownloadJobService], job id [jobId]).
+ * - Everything else (older Android, automatic downloads, and any job the
+ *   system won't schedule, e.g. because the app isn't visible) is a unique
+ *   WorkManager job ("download-<episodeId>") running [DownloadWorker].
+ *
+ * Neither path uses a foreground service.
  */
 class Downloads(
     private val context: Context,
@@ -60,35 +74,74 @@ class Downloads(
         for (id in episodeIds) {
             val existing = dao.get(id)
             if (shouldSkip(existing?.status, automatic)) continue
+            fun queued(workId: String) = DownloadEntity(
+                episodeId = id,
+                status = DownloadStatus.QUEUED,
+                localPath = null,
+                bytesDownloaded = existing?.bytesDownloaded ?: 0,
+                totalBytes = existing?.totalBytes,
+                etag = existing?.etag,
+                workId = workId,
+            )
+
+            // Android 14+: downloads the user asked for run as user-initiated jobs.
+            if (!automatic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                // The record must exist before the job can start.
+                dao.upsert(queued("job:${jobId(id)}"))
+                workManager.cancelUniqueWork(workName(id))
+                if (scheduleUserInitiated(id)) continue
+                // Not allowed right now: run it as ordinary work instead.
+            }
+
             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(workDataOf(DownloadWorker.KEY_EPISODE_ID to id))
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(TAG)
                 .build()
-            dao.upsert(
-                DownloadEntity(
-                    episodeId = id,
-                    status = DownloadStatus.QUEUED,
-                    localPath = null,
-                    bytesDownloaded = existing?.bytesDownloaded ?: 0,
-                    totalBytes = existing?.totalBytes,
-                    etag = existing?.etag,
-                    workId = request.id.toString(),
-                ),
-            )
+            dao.upsert(queued(request.id.toString()))
+            cancelJob(id)
             workManager.enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, request)
         }
     }
 
-    suspend fun cancel(episodeId: Long) {
-        workManager.cancelUniqueWork(workName(episodeId))
-        delete(episodeId)
+    /**
+     * Schedules a user-initiated data transfer job. Returns false when the
+     * system refuses, which it does when the app isn't visible to the user.
+     */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun scheduleUserInitiated(episodeId: Long): Boolean {
+        val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
+        val job = JobInfo.Builder(jobId(episodeId), ComponentName(context, DownloadJobService::class.java))
+            .setUserInitiated(true)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+            .setPersisted(true)
+            .setExtras(PersistableBundle().apply { putLong(KEY_EPISODE_ID, episodeId) })
+            .build()
+        val scheduled = try {
+            scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
+        } catch (e: RuntimeException) {
+            // IllegalStateException/SecurityException when not allowed right now.
+            Sentry.addBreadcrumb("User-initiated download job refused: ${e.javaClass.simpleName}")
+            false
+        }
+        if (!scheduled) Sentry.addBreadcrumb("Download for episode $episodeId falls back to WorkManager")
+        return scheduled
     }
 
-    /** Removes the file (or partial file) and the download record. */
+    private fun cancelJob(episodeId: Long) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            context.getSystemService(JobScheduler::class.java)?.cancel(jobId(episodeId))
+        }
+    }
+
+    suspend fun cancel(episodeId: Long) = delete(episodeId)
+
+    /** Stops any transfer and removes the file (or partial file) and the download record. */
     suspend fun delete(episodeId: Long) {
         workManager.cancelUniqueWork(workName(episodeId))
+        cancelJob(episodeId)
         withContext(Dispatchers.IO) {
             val prefix = "$episodeId."
             directory().listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { it.delete() }
@@ -105,7 +158,10 @@ class Downloads(
     suspend fun deleteAll(episodeIds: List<Long>) {
         val ids = episodeIds.distinct().chunked(SQL_BATCH).flatMap { dao.existing(it) }
         if (ids.isEmpty()) return
-        ids.forEach { workManager.cancelUniqueWork(workName(it)) }
+        ids.forEach {
+            workManager.cancelUniqueWork(workName(it))
+            cancelJob(it)
+        }
         val idSet = ids.toSet()
         withContext(Dispatchers.IO) {
             directory().listFiles()
@@ -138,6 +194,15 @@ class Downloads(
 
     companion object {
         const val TAG = "download"
+        const val KEY_EPISODE_ID = "episodeId"
+
+        /**
+         * Download jobs use ids from here up; WorkManager is configured to keep
+         * its own JobScheduler ids below this (see PodcastPlayerApp).
+         */
+        const val JOB_ID_BASE = 1_000_000_000
+
+        fun jobId(episodeId: Long): Int = JOB_ID_BASE + (episodeId % JOB_ID_BASE).toInt()
 
         /** Stays under SQLite's 999 bound-parameter limit on older Android versions. */
         private const val SQL_BATCH = 500

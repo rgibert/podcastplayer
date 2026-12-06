@@ -1,6 +1,7 @@
 package ca.gibert.podcastplayer.download
 
 import ca.gibert.podcastplayer.data.db.DownloadStatus
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.Test
@@ -31,5 +32,14 @@ class DownloadsTest {
             assertFalse(Downloads.shouldSkip(DownloadStatus.FAILED, automatic))
             assertFalse(Downloads.shouldSkip(DownloadStatus.CANCELLED, automatic))
         }
+    }
+
+    @Test
+    fun `download job ids stay clear of WorkManager's range`() {
+        for (episodeId in listOf(0L, 1L, 17_502L, 999_999_999L, 1_000_000_000L, Long.MAX_VALUE)) {
+            val id = Downloads.jobId(episodeId)
+            assertTrue(id >= Downloads.JOB_ID_BASE, "job id $id for episode $episodeId")
+        }
+        assertEquals(Downloads.JOB_ID_BASE + 42, Downloads.jobId(42))
     }
 }

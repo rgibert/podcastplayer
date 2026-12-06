@@ -1,8 +1,10 @@
 package ca.gibert.podcastplayer
 
 import android.app.Application
+import androidx.work.Configuration
 import ca.gibert.podcastplayer.backup.BackupWorker
 import ca.gibert.podcastplayer.data.settings.PrivacyPrefs
+import ca.gibert.podcastplayer.download.Downloads
 import ca.gibert.podcastplayer.monitoring.IgnoredErrors
 import ca.gibert.podcastplayer.sync.SyncWorker
 import ca.gibert.podcastplayer.work.RefreshWorker
@@ -12,7 +14,17 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-class PodcastPlayerApp : Application() {
+class PodcastPlayerApp : Application(), Configuration.Provider {
+
+    /**
+     * WorkManager schedules through JobScheduler too; keep its job ids below
+     * the ones download jobs use. (The default initializer is removed in the
+     * manifest so this configuration is used.)
+     */
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setJobSchedulerJobIdRange(0, Downloads.JOB_ID_BASE - 1)
+            .build()
 
     lateinit var container: AppContainer
         private set
