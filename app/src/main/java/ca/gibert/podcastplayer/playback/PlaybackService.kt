@@ -3,6 +3,7 @@ package ca.gibert.podcastplayer.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -560,6 +561,54 @@ class PlaybackService : MediaSessionService() {
     // ---- Session callback ----
 
     private inner class SessionCallback : MediaSession.Callback {
+        /**
+         * Hides next/previous from the notification controller, which is what the
+         * system media controls (lock screen, shade) are built from. While those
+         * commands are available, Android draws its own bar-and-triangle icons in
+         * the back/forward slots and ignores our circular-arrow skip buttons.
+         * Other controllers (Android Auto, Wear, the app) keep them.
+         */
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            if (!session.isMediaNotificationController(controller)) {
+                return super.onConnect(session, controller)
+            }
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailablePlayerCommands(
+                    MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                        .removeAll(
+                            Player.COMMAND_SEEK_TO_NEXT,
+                            Player.COMMAND_SEEK_TO_PREVIOUS,
+                            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                        )
+                        .build(),
+                )
+                .build()
+        }
+
+        /**
+         * Headset/Bluetooth next and previous are routed through the notification
+         * controller, which no longer has those commands, so map them to skips here.
+         */
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            @Suppress("DEPRECATION")
+            val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
+            if (event.action != KeyEvent.ACTION_DOWN) return false
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> player.seekForward()
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> player.seekBack()
+                else -> return false
+            }
+            return true
+        }
+
         /** Controllers send bare media ids; resolve them to playable items. */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
