@@ -11,7 +11,11 @@ class EpisodeActions(private val c: AppContainer) {
     fun removeFromQueue(id: Long) = launch { c.queue.remove(id) }
     fun download(ids: List<Long>) = launch { c.downloads.enqueue(ids) }
     fun deleteDownload(ids: List<Long>) = launch { c.downloads.deleteAll(ids) }
-    fun markPlayed(ids: List<Long>) = launch { c.podcasts.markPlayed(ids) }
+    /** The loaded episode is finished by the player, so it moves on instead of saving it back to in progress. */
+    fun markPlayed(ids: List<Long>) = launch {
+        val rest = ids.filterNot { c.player.finishIfLoaded(it) }
+        if (rest.isNotEmpty()) c.podcasts.markPlayed(rest)
+    }
     fun markUnplayed(ids: List<Long>) = launch { c.podcasts.markUnplayed(ids) }
     fun archive(ids: List<Long>) = launch { c.podcasts.archive(ids) }
     fun unarchive(ids: List<Long>) = launch { c.podcasts.unarchive(ids) }

@@ -129,6 +129,13 @@ class PlaybackService : MediaSessionService() {
 
         observeSettingsAndEffects()
         observeAdSegments()
+        scope.launch {
+            container.player.finishRequests.collect { id ->
+                // An episode that already ended has nothing left to finish.
+                if (currentEpisodeId.value == id && endedHandledFor != id) handleEnded(byUser = true)
+                else container.podcasts.markPlayed(listOf(id))
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -354,6 +361,8 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 handingOff = false
+                // Played again after it was finished (e.g. marked played while paused).
+                if (endedHandledFor == currentEpisodeId.value) endedHandledFor = null
                 startMonitor.started()
                 startTicker()
                 startAdWatch()
@@ -423,6 +432,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun saveCurrent(playing: Boolean) {
         val id = currentEpisodeId.value ?: return
+        // Already marked played; saving its position would flip it back to in progress.
+        if (endedHandledFor == id) return
         save(id, exo.currentPosition, exo.duration, playing)
     }
 
@@ -452,37 +463,40 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun handleEnded() {
+    /**
+     * Marks the current episode played and moves on to Up Next. [byUser] is the player's
+     * "Played" button: the next episode only starts playing if this one was, and with nothing
+     * to move on to the episode goes back to the start, matching its reset position.
+     */
+    private fun handleEnded(byUser: Boolean = false) {
         val id = currentEpisodeId.value ?: return
         if (endedHandledFor == id) return
         endedHandledFor = id
         tickJob?.cancel()
+        val keepPlaying = !byUser || exo.playWhenReady
         scope.launch {
             container.podcasts.markPlayed(listOf(id))
-            if (container.sleepTimer.consumeEndOfEpisode()) {
-                exo.pause()
-                return@launch
+            val next = when {
+                container.sleepTimer.consumeEndOfEpisode() -> null
+                !settings.autoPlayQueue -> null
+                else -> container.queue.pop()
             }
-            if (!settings.autoPlayQueue) {
-                exo.pause()
-                return@launch
-            }
-            val next = container.queue.pop()
             if (next == null) {
                 exo.pause()
+                if (byUser) exo.seekTo(0)
                 return@launch
             }
-            loadAndPlay(next)
+            loadAndPlay(next, keepPlaying)
         }
     }
 
-    private suspend fun loadAndPlay(episodeId: Long) {
+    private suspend fun loadAndPlay(episodeId: Long, play: Boolean = true) {
         val item = container.mediaItems.build(episodeId) ?: return
         val start = container.mediaItems.startPosition(episodeId)
         // Bypass the forwarding hook: the outgoing episode was already handled.
         exo.setMediaItem(item, start)
         exo.prepare()
-        exo.play()
+        if (play) exo.play()
     }
 
     // ---- Stream, then switch to the download ----
