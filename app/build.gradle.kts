@@ -52,11 +52,13 @@ fun versionCodeFor(versionName: String): Int {
     return major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt()
 }
 
-val appVersionName = (
+// Set by CI: the tag's version on tagged builds, the short commit SHA otherwise.
+val suppliedVersionName = (
     providers.gradleProperty("appVersionName").orNull
         ?: providers.environmentVariable("APP_VERSION_NAME").orNull
-        ?: "0.1.0"
-).trim().removePrefix("v")
+)?.trim()?.removePrefix("v")?.ifEmpty { null }
+
+val appVersionName = suppliedVersionName ?: "0.1.0"
 
 val appVersionCode = (
     providers.gradleProperty("appVersionCode").orNull
@@ -64,6 +66,14 @@ val appVersionCode = (
 )
     ?.toIntOrNull()
     ?: versionCodeFor(appVersionName)
+
+// Short commit SHA for local debug builds, which get no version from CI.
+val gitSha = runCatching {
+    providers.exec {
+        commandLine("git", "rev-parse", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get()
+}.getOrNull().orEmpty().trim().take(7).ifEmpty { "dev" }
 
 android {
     namespace = "ca.gibert.podcastplayer"
@@ -97,7 +107,14 @@ android {
     }
 
     buildTypes {
+        // APP_VERSION is what the app shows (Profile, Sentry release, User-Agent).
+        // Tagged builds show the release version in both build types; untagged
+        // debug builds show the commit SHA.
+        debug {
+            buildConfigField("String", "APP_VERSION", "\"${suppliedVersionName ?: gitSha}\"")
+        }
         release {
+            buildConfigField("String", "APP_VERSION", "\"$appVersionName\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

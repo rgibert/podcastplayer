@@ -46,7 +46,7 @@ class AppContainer(context: Context) {
     /** Main-thread app scope; Room and OkHttp calls switch threads themselves. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    val userAgent = "PodcastPlayer/${BuildConfig.VERSION_NAME} (Android; +https://github.com/rgibert/podcastplayer)"
+    val userAgent = "PodcastPlayer/${BuildConfig.APP_VERSION} (Android; +https://github.com/rgibert/podcastplayer)"
 
     val json = Json {
         ignoreUnknownKeys = true

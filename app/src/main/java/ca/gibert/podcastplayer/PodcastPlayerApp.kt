@@ -79,7 +79,7 @@ class PodcastPlayerApp : Application(), Configuration.Provider {
             options.dsn = dsn
             options.environment = BuildConfig.BUILD_TYPE
             options.release =
-                "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
+                "${BuildConfig.APPLICATION_ID}@${BuildConfig.APP_VERSION}+${BuildConfig.VERSION_CODE}"
             // Never attach IP addresses, user identifiers, or request bodies.
             options.isSendDefaultPii = false
             // Drop errors the app can't act on, such as DNS lookup failures.

@@ -301,7 +301,7 @@ fun SettingsScreen(
             }
 
             SectionTitle("About")
-            ClickRow("Podcast Player", subtitle = "Version ${BuildConfig.VERSION_NAME}") {}
+            ClickRow("Podcast Player", subtitle = "Version ${BuildConfig.APP_VERSION}") {}
             ClickRow("Open-source licences") { showLicences = true }
         }
     }
