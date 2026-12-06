@@ -28,7 +28,7 @@ enum class SwipeAction { NONE, PLAY_NEXT, PLAY_LAST, ARCHIVE, DOWNLOAD }
 /** MANUAL is the custom order set by dragging tiles (stored in the `library_order` table). */
 enum class LibrarySort { NAME, DATE_ADDED, LATEST_EPISODE, MANUAL }
 
-/** Size of the artwork tiles on the Podcasts grid. MEDIUM is the original size. */
+/** Size of the artwork tiles on the Podcasts grid. LARGE is the original size. */
 enum class LibraryGridSize { SMALL, MEDIUM, LARGE }
 
 data class PlaybackEffects(
@@ -53,7 +53,7 @@ data class AppSettings(
     val swipeStartToEnd: SwipeAction = SwipeAction.PLAY_LAST,
     val swipeEndToStart: SwipeAction = SwipeAction.ARCHIVE,
     val librarySort: LibrarySort = LibrarySort.LATEST_EPISODE,
-    val libraryGridSize: LibraryGridSize = LibraryGridSize.MEDIUM,
+    val libraryGridSize: LibraryGridSize = LibraryGridSize.LARGE,
     val lastEpisodeId: Long? = null,
 )
 
@@ -114,9 +114,19 @@ class SettingsStore(context: Context) {
             swipeStartToEnd = enumOr(this[SWIPE_START], d.swipeStartToEnd),
             swipeEndToStart = enumOr(this[SWIPE_END], d.swipeEndToStart),
             librarySort = enumOr(this[LIBRARY_SORT], d.librarySort),
-            libraryGridSize = enumOr(this[LIBRARY_GRID_SIZE], d.libraryGridSize),
+            libraryGridSize = enumOr(this[LIBRARY_GRID_SIZE], legacyGridSize(this[LEGACY_LIBRARY_GRID_SIZE]) ?: d.libraryGridSize),
             lastEpisodeId = this[LAST_EPISODE],
         )
+    }
+
+    /**
+     * Sizes were rescaled: the old MEDIUM is the new LARGE and the old LARGE was dropped,
+     * so values saved under the old key are mapped to keep the grid looking the same.
+     */
+    private fun legacyGridSize(name: String?): LibraryGridSize? = when (name) {
+        "SMALL" -> LibraryGridSize.SMALL
+        "MEDIUM", "LARGE" -> LibraryGridSize.LARGE
+        else -> null
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
@@ -140,7 +150,8 @@ class SettingsStore(context: Context) {
         val SWIPE_START = stringPreferencesKey("swipe_start_to_end")
         val SWIPE_END = stringPreferencesKey("swipe_end_to_start")
         val LIBRARY_SORT = stringPreferencesKey("library_sort")
-        val LIBRARY_GRID_SIZE = stringPreferencesKey("library_grid_size")
+        val LEGACY_LIBRARY_GRID_SIZE = stringPreferencesKey("library_grid_size")
+        val LIBRARY_GRID_SIZE = stringPreferencesKey("library_grid_size_v2")
         val LAST_EPISODE = longPreferencesKey("last_episode_id")
     }
 }
