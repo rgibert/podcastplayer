@@ -62,6 +62,21 @@ class PlayerController(
         _errors.tryEmit(message)
     }
 
+    private val _finishRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+
+    /** Loaded episodes marked played; PlaybackService finishes them as if they had ended. */
+    val finishRequests: SharedFlow<Long> = _finishRequests.asSharedFlow()
+
+    /**
+     * Hands [episodeId] to the playback service to finish if it's the loaded episode.
+     * Returns false when it isn't loaded (or the service isn't running): mark it played directly.
+     */
+    fun finishIfLoaded(episodeId: Long): Boolean {
+        val s = _state.value
+        if (!s.hasMedia || s.episodeId != episodeId) return false
+        return _finishRequests.subscriptionCount.value > 0 && _finishRequests.tryEmit(episodeId)
+    }
+
     private var controller: MediaController? = null
     private val connectLock = Mutex()
     private var ticker: Job? = null
