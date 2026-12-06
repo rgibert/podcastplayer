@@ -29,7 +29,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 
 Profile → Backup & sync. Both are off until set up.
 
-- **Backup file:** a JSON snapshot of subscriptions, folders, Up Next and each episode's progress, played and **archived** state. Pick any file location in the system picker (Google Drive, Nextcloud, a Syncthing folder, local storage); it's overwritten daily or on demand. Restore merges and never deletes.
+- **Backup file:** a JSON snapshot of subscriptions, folders and each episode's progress, played and **archived** state. Pick any file location in the system picker (Google Drive, Nextcloud, a Syncthing folder, local storage); it's overwritten daily or on demand. Restore merges and never deletes.
 - **Sync:** subscriptions, progress and played/unplayed over the gPodder sync API, so it also works with AntennaPod, Kasts and gPodder.
   - *gPodder server:* gpodder.net (free account) or a self-hosted [oPodSync](https://github.com/kd2org/opodsync), goPodder, gpodder2go or rpodder.
   - *Nextcloud:* needs the [GPodder Sync](https://apps.nextcloud.com/apps/gpoddersync) app; sign-in uses Nextcloud's browser login, so the app only ever holds an app password.

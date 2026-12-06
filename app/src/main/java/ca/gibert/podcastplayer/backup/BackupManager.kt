@@ -12,7 +12,6 @@ import ca.gibert.podcastplayer.data.db.PodcastFolderEntity
 import ca.gibert.podcastplayer.data.repo.PodcastRepository
 import ca.gibert.podcastplayer.data.settings.LibrarySort
 import ca.gibert.podcastplayer.data.settings.SettingsStore
-import ca.gibert.podcastplayer.data.repo.QueueRepository
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.sync.SyncPrefs
 import kotlinx.coroutines.CancellationException
@@ -39,13 +38,12 @@ data class RestoreResult(
 
 /**
  * Phase A backup: a JSON snapshot of subscriptions, folders, episode state (archived
- * included), Up Next, the library's sort and custom order and the global playback effects, written to a file the user picked with the system file picker.
+ * included), the library's sort and custom order and the global playback effects, written to a file the user picked with the system file picker.
  */
 class BackupManager(
     private val context: Context,
     private val db: AppDatabase,
     private val podcasts: PodcastRepository,
-    private val queue: QueueRepository,
     private val prefs: SyncPrefs,
     private val settings: SettingsStore,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -58,8 +56,6 @@ class BackupManager(
         val feedById = all.associate { it.id to it.feedUrl }
         val folderMembers = db.folderDao().allMemberships().groupBy({ it.folderId }, { feedById[it.podcastId] })
         val touched = db.episodeDao().touched()
-        val queued = db.queueDao().getAll()
-        val queuedEpisodes = db.episodeDao().getAll(queued.map { it.episodeId }).associateBy { it.id }
         val folders = db.folderDao().getAll()
         val folderNames = folders.associate { it.id to it.name }
         val order = db.libraryOrderDao().getAll()
@@ -79,11 +75,6 @@ class BackupManager(
                 BackupFolder(f.name, f.color, folderMembers[f.id].orEmpty().filterNotNull())
             },
             episodes = touched.mapNotNull { e -> feedById[e.podcastId]?.let { BackupEpisode.from(e, it) } },
-            upNext = queued.mapNotNull { q ->
-                val e = queuedEpisodes[q.episodeId] ?: return@mapNotNull null
-                val feed = feedById[e.podcastId] ?: return@mapNotNull null
-                BackupEpisodeRef(feed, e.guid, e.enclosureUrl)
-            },
             library = BackupLibrary(
                 sort = appSettings.librarySort,
                 podcastOrder = order.mapNotNull { o ->
@@ -182,7 +173,7 @@ class BackupManager(
             }.awaitAll().filterNotNull()
         }
 
-        // 2. Episode state, folders and Up Next, against what is now subscribed.
+        // 2. Episode state and folders, against what is now subscribed.
         val podcastIds = HashMap<String, Long?>()
         suspend fun podcastId(feedUrl: String): Long? =
             podcastIds.getOrPut(feedUrl) { podcasts.findByFeedUrl(feedUrl)?.id }
@@ -250,12 +241,6 @@ class BackupManager(
             val effects = BackupCodec.restoredEffects(s.effects, file.playback) ?: s.effects
             s.copy(effects = effects, librarySort = if (restoreCustomSort) LibrarySort.MANUAL else s.librarySort)
         }
-
-        val alreadyQueued = db.queueDao().getAll().map { it.episodeId }.toHashSet()
-        val toQueue = file.upNext.mapNotNull { find(it.feedUrl, it.guid, it.enclosureUrl)?.id }
-            .filter { it !in alreadyQueued }
-            .distinct()
-        if (toQueue.isNotEmpty()) queue.playLast(toQueue)
 
         return RestoreResult(subscribed = missing.size - failures.size, episodesUpdated = updated, failed = failures)
     }

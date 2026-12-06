@@ -146,7 +146,7 @@ class AppContainer(context: Context) {
         serviceFor = { GpodderClient(syncClient, json, it) },
     )
     val nextcloudLogin = NextcloudLoginFlow(syncClient, json)
-    val backup = BackupManager(appContext, db, podcasts, queue, syncPrefs, settings)
+    val backup = BackupManager(appContext, db, podcasts, syncPrefs, settings)
 
     val folders = FolderRepository(db)
 
