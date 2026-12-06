@@ -28,8 +28,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +53,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import ca.gibert.podcastplayer.data.feed.Durations
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.discover.DiscoverScreen
@@ -66,9 +69,11 @@ import ca.gibert.podcastplayer.ui.podcast.PodcastDetailScreen
 import ca.gibert.podcastplayer.ui.podcasts.FolderEditScreen
 import ca.gibert.podcastplayer.ui.podcasts.FolderScreen
 import ca.gibert.podcastplayer.ui.podcasts.PodcastsScreen
+import ca.gibert.podcastplayer.ui.settings.AdDetectionScreen
 import ca.gibert.podcastplayer.ui.settings.BackupSyncScreen
 import ca.gibert.podcastplayer.ui.settings.SettingsScreen
 import io.sentry.compose.withSentryObservableEffect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 
 private object Routes {
@@ -83,6 +88,7 @@ private object Routes {
     const val IN_PROGRESS = "inprogress"
     const val DOWNLOADS = "downloads"
     const val BACKUP_SYNC = "backupsync"
+    const val AD_DETECTION = "addetection"
     const val FOLDER = "folder/{id}"
     const val FOLDER_EDIT = "folderedit?id={id}&podcast={podcast}"
 
@@ -117,6 +123,18 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
     val container = LocalContainer.current
     LaunchedEffect(container) {
         container.player.errors.collect { snackbar.showSnackbar(it) }
+    }
+    LaunchedEffect(container) {
+        // collectLatest: a newer skip replaces the previous snackbar.
+        container.adSkipper.skips.collectLatest { skipped ->
+            val seconds = skipped.segment.let { (it.endMs - it.startMs) / 1000 }
+            val result = snackbar.showSnackbar(
+                "Skipped ${Durations.format(seconds)} ad",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) container.adSkipper.undo(skipped)
+        }
     }
 
     val pendingEpisode by openEpisodeRequests.collectAsStateWithLifecycle()
@@ -217,6 +235,7 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                         onDownloads = { nav.navigate(Routes.DOWNLOADS) },
                         onNewReleases = { nav.navigate(Routes.NEW) },
                         onBackupSync = { nav.navigate(Routes.BACKUP_SYNC) },
+                        onAdDetection = { nav.navigate(Routes.AD_DETECTION) },
                     )
                 }
                 composable(Routes.PODCAST, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -266,6 +285,12 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                 }
                 composable(Routes.BACKUP_SYNC) {
                     BackupSyncScreen(snackbar, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.AD_DETECTION) {
+                    AdDetectionScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                    )
                 }
                 composable(Routes.DOWNLOADS) {
                     DownloadsScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })

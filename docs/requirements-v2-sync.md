@@ -26,6 +26,8 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
   - folders and folder membership (by feed URL)
   - episode state for every episode that isn't untouched: feed URL, GUID, enclosure URL, played state, position, last-played-at, played-at, **archived**
   - not Up Next: the queue is listening-in-progress state and isn't backed up (older files' `upNext` is ignored)
+  - the global Skip ads setting (see v3), restored only onto an install still on Off
+  - the ad catalog (see v3): "Not an ad" entries and up to 2 MB of known ads, merged on restore
   - library: the Podcasts grid's sort and its custom (drag to reorder) order, with shows keyed by feed URL and folders by name (optional; older files lack it)
 - **BK-6** Restore rules:
   - Missing subscriptions are subscribed (feed fetched); failures are listed afterwards, like OPML import.

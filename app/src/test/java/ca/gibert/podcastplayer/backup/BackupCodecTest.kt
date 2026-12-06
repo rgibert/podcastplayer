@@ -1,5 +1,6 @@
 package ca.gibert.podcastplayer.backup
 
+import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.db.LibraryOrderEntity
@@ -158,5 +159,34 @@ class BackupCodecTest {
         val off = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, autoArchiveRegex = " "))
         assertFalse(BackupCodec.encode(BackupFile(subscriptions = listOf(BackupPodcast("u", settings = off)))).contains("autoArchiveRegex"))
         assertEquals(PodcastSettingsEntity(podcastId = 3), off.toEntity(3))
+    }
+
+    @Test
+    fun `global skip ads setting round-trips and is optional`() {
+        val file = BackupFile(adSkipMode = AdSkipMode.AUTO)
+        assertEquals(AdSkipMode.AUTO, BackupCodec.decode(BackupCodec.encode(file)).adSkipMode)
+        assertEquals(null, BackupCodec.decode("""{"formatVersion":1}""").adSkipMode)
+        assertEquals(null, BackupCodec.decode("""{"formatVersion":1,"adSkipMode":"SOMETIMES"}""").adSkipMode)
+    }
+
+    @Test
+    fun `ad catalog entries round-trip as Base64 fingerprints`() {
+        val entity = ca.gibert.podcastplayer.data.db.AdCatalogEntity(
+            version = 1,
+            hashes = byteArrayOf(1, 2, 3, 4, -1, -2, -3, -4),
+            lengthMs = 30_000,
+            rejected = true,
+            sourcePodcastId = 9,
+            firstSeenAt = 100,
+            lastSeenAt = 200,
+            matchCount = 3,
+        )
+        val file = BackupCodec.decode(BackupCodec.encode(BackupFile(adCatalog = listOf(BackupAd.from(entity)))))
+        val back = file.adCatalog.single().toEntity()
+        assertTrue(back.hashes.contentEquals(entity.hashes))
+        assertEquals(listOf(1, 30_000L, true, 100L, 200L, 3), listOf(back.version, back.lengthMs, back.rejected, back.firstSeenAt, back.lastSeenAt, back.matchCount))
+        assertEquals(null, back.sourcePodcastId)
+        assertEquals(emptyList(), BackupCodec.decode("""{"formatVersion":1}""").adCatalog)
+        assertFailsWith<IllegalArgumentException> { BackupAd(version = 1, hashes = "not base64!").toEntity() }
     }
 }

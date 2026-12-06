@@ -24,6 +24,8 @@ data class ParsedEpisode(
     val imageUrl: String?,
     val episodeNumber: Int? = null,
     val seasonNumber: Int? = null,
+    /** Podcasting 2.0 `<podcast:chapters>` JSON file, if the episode has one. */
+    val chaptersUrl: String? = null,
 )
 
 class FeedParseException(message: String) : Exception(message)
@@ -98,6 +100,7 @@ class RssParser(private val newParser: () -> XmlPullParser) {
         var itunesSeason: Int? = null
         var podcastEpisode: Int? = null
         var podcastSeason: Int? = null
+        var chapters: String? = null
 
         while (!(p.next() == XmlPullParser.END_TAG && p.depth == itemDepth)) {
             if (p.eventType == XmlPullParser.END_DOCUMENT) break
@@ -121,6 +124,10 @@ class RssParser(private val newParser: () -> XmlPullParser) {
                 ns == ITUNES && p.name == "season" -> itunesSeason = readNumber(readText(p))
                 ns == PODCAST && p.name == "episode" -> podcastEpisode = readNumber(readText(p))
                 ns == PODCAST && p.name == "season" -> podcastSeason = readNumber(readText(p))
+                (ns == PODCAST || ns == PODCAST_GITHUB) && p.name == "chapters" -> {
+                    val type = p.getAttributeValue(null, "type")?.trim()?.lowercase()
+                    if (type == null || "json" in type) chapters = p.getAttributeValue(null, "url")
+                }
             }
         }
 
@@ -137,6 +144,7 @@ class RssParser(private val newParser: () -> XmlPullParser) {
             imageUrl = image?.trim()?.takeIf { it.isNotEmpty() },
             episodeNumber = itunesEpisode ?: podcastEpisode,
             seasonNumber = itunesSeason ?: podcastSeason,
+            chaptersUrl = chapters?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") },
         )
     }
 
@@ -175,6 +183,9 @@ class RssParser(private val newParser: () -> XmlPullParser) {
     companion object {
         const val ITUNES = "http://www.itunes.com/dtds/podcast-1.0.dtd"
         const val CONTENT = "http://purl.org/rss/1.0/modules/content/"
+
+        /** Podcasting 2.0 namespace. Some feeds use the GitHub URL; both are accepted. */
         const val PODCAST = "https://podcastindex.org/namespace/1.0"
+        const val PODCAST_GITHUB = "https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md"
     }
 }

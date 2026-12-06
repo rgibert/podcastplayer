@@ -2,6 +2,8 @@ package ca.gibert.podcastplayer
 
 import android.content.Context
 import android.util.Xml
+import ca.gibert.podcastplayer.adskip.AdSkipRepository
+import ca.gibert.podcastplayer.adskip.AdSkipper
 import ca.gibert.podcastplayer.backup.BackupManager
 import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.feed.FeedFetcher
@@ -146,9 +148,14 @@ class AppContainer(context: Context) {
         serviceFor = { GpodderClient(syncClient, json, it) },
     )
     val nextcloudLogin = NextcloudLoginFlow(syncClient, json)
-    val backup = BackupManager(appContext, db, podcasts, syncPrefs, settings)
+    val adSkipRepository = AdSkipRepository(appContext, db, httpClient, json, settings)
+    val backup = BackupManager(appContext, db, podcasts, syncPrefs, settings, adSkipRepository)
 
     val folders = FolderRepository(db)
+
+
+    /** Shared by the playback service (which drives it) and the player UI. */
+    val adSkipper = AdSkipper(appScope) { adSkipRepository.reject(it) }
 
     val mediaItems = MediaItemFactory(db)
     val sleepTimer = SleepTimer(appContext, settings)

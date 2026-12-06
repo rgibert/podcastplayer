@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -17,12 +18,17 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
+import androidx.media3.extractor.metadata.id3.ChapterFrame
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import ca.gibert.podcastplayer.AppContainer
 import ca.gibert.podcastplayer.MainActivity
 import ca.gibert.podcastplayer.PodcastPlayerApp
 import ca.gibert.podcastplayer.data.db.DownloadStatus
+import ca.gibert.podcastplayer.adskip.Chapter
+import ca.gibert.podcastplayer.data.db.AdSkipMode
+import ca.gibert.podcastplayer.data.db.EpisodeSegmentEntity
 import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.PlaybackEffects
@@ -64,6 +70,8 @@ class PlaybackService : MediaSessionService() {
     private var enhancer: LoudnessEnhancer? = null
     private var boostEnabled = false
     private var tickJob: Job? = null
+    private var adJob: Job? = null
+    private var id3ChaptersFor: Long? = null
     private var endedHandledFor: Long? = null
 
     /** Waits for the streaming episode's download, then swaps it in. */
@@ -101,9 +109,11 @@ class PlaybackService : MediaSessionService() {
             skipBackMs = { settings.skipBackSec * 1000L },
             skipForwardMs = { settings.skipForwardSec * 1000L },
             beforeItemChange = ::saveOutgoing,
+            segmentEndAt = { container.adSkipper.segmentEndAt(it) },
         )
         exo.addListener(listener)
         container.sleepTimer.attach(player)
+        container.adSkipper.attach { exo.seekTo(it) }
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -118,6 +128,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         observeSettingsAndEffects()
+        observeAdSegments()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -132,9 +143,11 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         saveOutgoing()
         container.sleepTimer.detach()
+        container.adSkipper.detach()
         tickJob?.cancel()
         handoffJob?.cancel()
         startMonitor.cancel()
+        adJob?.cancel()
         enhancer?.release()
         session?.run {
             player.release()
@@ -235,6 +248,85 @@ class PlaybackService : MediaSessionService() {
         else -> CommandButton.ICON_SKIP_FORWARD
     }
 
+    // ---- Commercial skip ----
+
+    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeAdSegments() {
+        scope.launch {
+            currentEpisodeId.flatMapLatest { id ->
+                if (id == null) {
+                    flowOf<Triple<Long?, List<EpisodeSegmentEntity>, AdSkipMode>>(Triple(null, emptyList(), AdSkipMode.OFF))
+                } else {
+                    val mode = kotlinx.coroutines.flow.flow {
+                        emit(container.db.episodeDao().get(id)?.podcastId)
+                    }.flatMapLatest { podcastId ->
+                        if (podcastId == null) flowOf(AdSkipMode.OFF) else container.adSkipRepository.modeForPodcastFlow(podcastId)
+                    }
+                    combine(container.adSkipRepository.segments(id), mode) { segments, m ->
+                        Triple<Long?, List<EpisodeSegmentEntity>, AdSkipMode>(id, segments, m)
+                    }
+                }
+            }.collect { (id, segments, mode) ->
+                container.adSkipper.bind(id, segments, mode)
+                if (exo.isPlaying) startAdWatch()
+            }
+        }
+    }
+
+    /** Fetches the feed's chapters file when an episode of an ad-skipping podcast loads. */
+    private fun loadFeedChapters(episodeId: Long) {
+        container.appScope.launch {
+            try {
+                if (container.adSkipRepository.modeFor(episodeId) != AdSkipMode.OFF) {
+                    container.adSkipRepository.loadFeedChapters(episodeId)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "ad_chapters")
+            }
+        }
+    }
+
+    /** Ad chapters from the ID3 tags of MP3 files (streamed or downloaded). */
+    private fun readId3Chapters(tracks: Tracks) {
+        val id = currentEpisodeId.value ?: return
+        if (id3ChaptersFor == id) return
+        val chapters = mutableListOf<Chapter>()
+        for (group in tracks.groups) {
+            for (i in 0 until group.length) {
+                val metadata = group.getTrackFormat(i).metadata ?: continue
+                for (k in 0 until metadata.length()) {
+                    val frame = metadata.get(k) as? ChapterFrame ?: continue
+                    val title = (0 until frame.subFrameCount)
+                        .map { frame.getSubFrame(it) }
+                        .filterIsInstance<TextInformationFrame>()
+                        .firstOrNull { it.id == "TIT2" }
+                        ?.values?.firstOrNull()
+                    val end = frame.endTimeMs.toLong().takeIf { it > frame.startTimeMs }
+                    chapters += Chapter(frame.startTimeMs.toLong(), end, title)
+                }
+            }
+        }
+        if (chapters.isEmpty()) return
+        id3ChaptersFor = id
+        val duration = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        container.appScope.launch {
+            container.adSkipRepository.saveId3Chapters(id, chapters.distinct(), duration)
+        }
+    }
+
+    /** Polls the position while playing so ads are skipped close to where they start. */
+    private fun startAdWatch() {
+        if (adJob?.isActive == true) return
+        adJob = scope.launch {
+            while (isActive) {
+                container.adSkipper.onPosition(exo.currentPosition)
+                delay(AD_POLL_MS)
+            }
+        }
+    }
+
     // ---- Progress ----
 
     private val listener = object : Player.Listener {
@@ -244,6 +336,7 @@ class PlaybackService : MediaSessionService() {
             endedHandledFor = null
             if (id != null) {
                 scope.launch { container.settings.update { it.copy(lastEpisodeId = id) } }
+                loadFeedChapters(id)
             }
             watchForDownload(mediaItem)
             if (exo.playWhenReady && mediaItem != null) beginStart(mediaItem) else startMonitor.cancel()
@@ -263,8 +356,10 @@ class PlaybackService : MediaSessionService() {
                 handingOff = false
                 startMonitor.started()
                 startTicker()
+                startAdWatch()
             } else {
                 tickJob?.cancel()
+                adJob?.cancel()
                 if (!handingOff) saveCurrent(playing = false)
             }
         }
@@ -272,6 +367,10 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) handingOff = false
             if (playbackState == Player.STATE_ENDED) handleEnded()
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            readId3Chapters(tracks)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -496,6 +595,7 @@ class PlaybackService : MediaSessionService() {
 
     private companion object {
         const val SAVE_EVERY_SEC = 10
+        const val AD_POLL_MS = 250L
         const val BOOST_GAIN_MB = 600 // +6 dB
     }
 }

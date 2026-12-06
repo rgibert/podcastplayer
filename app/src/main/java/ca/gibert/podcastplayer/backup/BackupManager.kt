@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.room.withTransaction
+import ca.gibert.podcastplayer.adskip.AdSkipRepository
+import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.db.FolderEntity
@@ -46,6 +48,7 @@ class BackupManager(
     private val podcasts: PodcastRepository,
     private val prefs: SyncPrefs,
     private val settings: SettingsStore,
+    private val adSkip: AdSkipRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val writeLock = Mutex()
@@ -75,6 +78,8 @@ class BackupManager(
                 BackupFolder(f.name, f.color, folderMembers[f.id].orEmpty().filterNotNull())
             },
             episodes = touched.mapNotNull { e -> feedById[e.podcastId]?.let { BackupEpisode.from(e, it) } },
+            adSkipMode = appSettings.adSkipMode,
+            adCatalog = adSkip.catalogForBackup().map(BackupAd::from),
             library = BackupLibrary(
                 sort = appSettings.librarySort,
                 podcastOrder = order.mapNotNull { o ->
@@ -240,6 +245,22 @@ class BackupManager(
         settings.update { s ->
             val effects = BackupCodec.restoredEffects(s.effects, file.playback) ?: s.effects
             s.copy(effects = effects, librarySort = if (restoreCustomSort) LibrarySort.MANUAL else s.librarySort)
+        }
+
+        // Global Skip ads: only onto an install still on the default (Off), so a restore never
+        // undoes a local choice.
+        val adSkipMode = file.adSkipMode?.takeIf { it != AdSkipMode.DEFAULT && it != AdSkipMode.OFF }
+        if (adSkipMode != null) settings.update { if (it.adSkipMode == AdSkipMode.OFF) it.copy(adSkipMode = adSkipMode) else it }
+
+        // Ad catalog: merged, never replacing what's here; new ads are searched for in downloads.
+        if (file.adCatalog.isNotEmpty()) {
+            try {
+                adSkip.mergeCatalog(file.adCatalog.mapNotNull { runCatching { it.toEntity() }.getOrNull() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "backup_restore", network = false, tags = mapOf("part" to "ad_catalog"))
+            }
         }
 
         return RestoreResult(subscribed = missing.size - failures.size, episodesUpdated = updated, failed = failures)

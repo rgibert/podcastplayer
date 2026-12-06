@@ -1,5 +1,7 @@
 package ca.gibert.podcastplayer.backup
 
+import ca.gibert.podcastplayer.data.db.AdCatalogEntity
+import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.db.EpisodeSort
@@ -11,6 +13,7 @@ import ca.gibert.podcastplayer.data.settings.LibrarySort
 import ca.gibert.podcastplayer.data.settings.PlaybackEffects
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.util.Base64
 
 /**
  * The backup file. Everything is keyed by feed URL and episode GUID (with the enclosure URL
@@ -31,6 +34,10 @@ data class BackupFile(
     val library: BackupLibrary? = null,
     /** The global playback effects (speed, trim silence, volume boost). Absent from older files. */
     val playback: BackupPlaybackEffects? = null,
+    /** Global Skip ads setting. Absent from files made before commercial skip. */
+    val adSkipMode: AdSkipMode? = null,
+    /** Known ads and "Not an ad" audio from the ad catalog. */
+    val adCatalog: List<BackupAd> = emptyList(),
 ) {
     companion object {
         const val FORMAT_VERSION = 1
@@ -61,6 +68,7 @@ data class BackupPodcastSettings(
     val showArchived: Boolean = false,
     /** Auto-archive title regex; null (omitted) when off. */
     val autoArchiveRegex: String? = null,
+    val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
 ) {
     fun toEntity(podcastId: Long): PodcastSettingsEntity {
         val defaults = PodcastSettingsEntity(podcastId = podcastId)
@@ -78,6 +86,7 @@ data class BackupPodcastSettings(
             episodeSort = episodeSort,
             showArchived = showArchived,
             autoArchiveRegex = autoArchiveRegex?.takeIf { it.isNotBlank() },
+            adSkipMode = adSkipMode,
         )
     }
 
@@ -95,6 +104,45 @@ data class BackupPodcastSettings(
             episodeSort = s.episodeSort,
             showArchived = s.showArchived,
             autoArchiveRegex = s.autoArchiveRegex?.takeIf { it.isNotBlank() },
+            adSkipMode = s.adSkipMode,
+        )
+    }
+}
+
+/** An ad catalog entry: the fingerprint of an ad's audio, not times in an episode. */
+@Serializable
+data class BackupAd(
+    /** Fingerprint version; entries of another version are skipped on restore. */
+    val version: Int,
+    /** Little-endian 32-bit hashes, Base64. */
+    val hashes: String,
+    val lengthMs: Long = 0,
+    val rejected: Boolean = false,
+    val firstSeenAt: Long = 0,
+    val lastSeenAt: Long = 0,
+    val matchCount: Int = 0,
+) {
+    /** Throws [IllegalArgumentException] for hashes that aren't valid Base64. */
+    fun toEntity() = AdCatalogEntity(
+        version = version,
+        hashes = Base64.getDecoder().decode(hashes),
+        lengthMs = lengthMs,
+        rejected = rejected,
+        sourcePodcastId = null,
+        firstSeenAt = firstSeenAt,
+        lastSeenAt = lastSeenAt,
+        matchCount = matchCount,
+    )
+
+    companion object {
+        fun from(e: AdCatalogEntity) = BackupAd(
+            version = e.version,
+            hashes = Base64.getEncoder().encodeToString(e.hashes),
+            lengthMs = e.lengthMs,
+            rejected = e.rejected,
+            firstSeenAt = e.firstSeenAt,
+            lastSeenAt = e.lastSeenAt,
+            matchCount = e.matchCount,
         )
     }
 }

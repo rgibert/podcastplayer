@@ -2,7 +2,7 @@
 
 An Android podcast player. Everything stays on the device by default, with no account. Backup to a file and sync with a gPodder server or Nextcloud are optional.
 
-Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requirements-v2-sync.md`](docs/requirements-v2-sync.md).
+Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requirements-v2-sync.md`](docs/requirements-v2-sync.md), [`docs/requirements-v3-ad-skip.md`](docs/requirements-v3-ad-skip.md).
 
 ## Features
 
@@ -16,6 +16,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
   - per-podcast overrides of the above
   - configurable skip intervals
   - per-podcast intro/outro skip
+- **Commercial skip (per podcast):** off, a Skip ad button, or automatic with Undo. Ads are found from the show's chapters (Podcasting 2.0 JSON chapters and ID3 chapters) and, for downloaded episodes, from audio that repeats across episodes of the same show (on-device fingerprinting, no server). "Not an ad" stops a segment being skipped, here and in other episodes with the same audio. Found ads are marked under the player's scrubber and listed in episode details.
 - **Up Next:** its own bottom-nav tab (also in the full player). Drag to reorder, swipe to remove, play next/last, per-podcast auto-add, auto-advance.
 - **Downloads:** a custom WorkManager + OkHttp downloader that resumes with HTTP Range, retries 3 times, and runs at most 2 downloads at once. Episodes added to Up Next are downloaded automatically (can be turned off). Auto-downloads can be limited to Wi-Fi only and/or while charging. Played downloads can be auto-deleted.
 - **Refresh:** a periodic background refresh (every 3 h by default) using conditional GETs, followed by new-episode notifications.
@@ -75,6 +76,7 @@ Repository secrets:
 - `data/repo`: subscriptions, refresh/merge, episode actions, and the Up Next queue
 - `download`: download front end and the resumable `DownloadWorker`
 - `playback`: `PlaybackService` (Media3 session, effects, progress saving, queue advance), `PlayerController` (UI side), and `SleepTimer`
+- `adskip`: commercial skip. `AdChapters`/`ChapterJson` (ad chapters), `Fingerprinter` + `RepeatMatcher` (repeated-audio detection), `PcmDecoder`, `AdSkipRepository`, `AdAnalysisWorker`, and `AdSkipper` (skipping during playback)
 - `work`: periodic `RefreshWorker`
 - `backup`: backup file format (`BackupCodec`), `BackupManager` (snapshot/restore) and the daily `BackupWorker`
 - `sync`: gPodder/Nextcloud client, the outbox `SyncRecorder`, `SyncEngine` (one sync run) and `SyncWorker`

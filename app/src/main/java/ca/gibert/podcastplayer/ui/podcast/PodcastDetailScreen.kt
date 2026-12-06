@@ -52,6 +52,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ca.gibert.podcastplayer.data.db.AdSkipMode
+import ca.gibert.podcastplayer.data.db.resolve
+import ca.gibert.podcastplayer.data.settings.AppSettings
+import ca.gibert.podcastplayer.ui.settings.adSkipLabel
 import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeSort
 import ca.gibert.podcastplayer.data.db.PodcastEntity
@@ -218,7 +222,13 @@ fun PodcastDetailScreen(
             PodcastSettingsSheet(
                 settings,
                 onEditAutoArchive = { editAutoArchive = true },
-            ) { updated -> scope.launch { c.podcasts.updateSettings(updated) } }
+            ) { updated ->
+                val before = settings.adSkipMode
+                scope.launch {
+                    c.podcasts.updateSettings(updated)
+                    if (updated.adSkipMode != before) c.adSkipRepository.onModeChanged(podcastId)
+                }
+            }
         }
     }
 
@@ -382,6 +392,25 @@ private fun PodcastSettingsSheet(
             listOf(0, 5, 10, 15, 20, 30, 45, 60, 90, 120),
             label = { if (it == 0) "Off" else "${it}s" },
         ) { onChange(s.copy(skipOutroSec = it)) }
+
+        SectionTitle("Commercials")
+        val global by LocalContainer.current.settings.settings
+            .collectAsStateWithLifecycle(AppSettings())
+        ChoiceRow(
+            "Skip ads",
+            s.adSkipMode,
+            AdSkipMode.entries,
+            label = { adSkipLabel(it, global.adSkipMode) },
+        ) { onChange(s.copy(adSkipMode = it)) }
+        if (s.adSkipMode.resolve(global.adSkipMode) != AdSkipMode.OFF) {
+            Text(
+                "Ads are found from the show's chapters, and from audio that repeats across downloaded " +
+                    "episodes once two or more are downloaded. Skip forward also jumps to the end of an ad.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
 
         SectionTitle("New episodes")
         SwitchRow("Auto-download", s.autoDownload, "Uses the Wi-Fi and charging rules in Profile") {

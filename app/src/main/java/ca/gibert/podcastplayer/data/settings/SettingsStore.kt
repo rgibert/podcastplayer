@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import ca.gibert.podcastplayer.data.db.AdSkipMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -56,6 +57,8 @@ data class AppSettings(
     val librarySort: LibrarySort = LibrarySort.LATEST_EPISODE,
     val libraryGridSize: LibraryGridSize = LibraryGridSize.LARGE,
     val lastEpisodeId: Long? = null,
+    /** Commercial skipping for podcasts set to Default. Never [AdSkipMode.DEFAULT]. */
+    val adSkipMode: AdSkipMode = AdSkipMode.OFF,
 )
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -90,6 +93,7 @@ class SettingsStore(context: Context) {
             prefs[SWIPE_END] = next.swipeEndToStart.name
             prefs[LIBRARY_SORT] = next.librarySort.name
             prefs[LIBRARY_GRID_SIZE] = next.libraryGridSize.name
+            prefs[AD_SKIP] = next.adSkipMode.name
             if (next.lastEpisodeId != null) prefs[LAST_EPISODE] = next.lastEpisodeId else prefs.remove(LAST_EPISODE)
         }
     }
@@ -119,6 +123,7 @@ class SettingsStore(context: Context) {
             librarySort = enumOr(this[LIBRARY_SORT], d.librarySort),
             libraryGridSize = enumOr(this[LIBRARY_GRID_SIZE], legacyGridSize(this[LEGACY_LIBRARY_GRID_SIZE]) ?: d.libraryGridSize),
             lastEpisodeId = this[LAST_EPISODE],
+            adSkipMode = enumOr(this[AD_SKIP], d.adSkipMode).takeIf { it != AdSkipMode.DEFAULT } ?: AdSkipMode.OFF,
         )
     }
 
@@ -157,6 +162,7 @@ class SettingsStore(context: Context) {
         val LEGACY_LIBRARY_GRID_SIZE = stringPreferencesKey("library_grid_size")
         val LIBRARY_GRID_SIZE = stringPreferencesKey("library_grid_size_v2")
         val LAST_EPISODE = longPreferencesKey("last_episode_id")
+        val AD_SKIP = stringPreferencesKey("ad_skip_mode")
     }
 }
 

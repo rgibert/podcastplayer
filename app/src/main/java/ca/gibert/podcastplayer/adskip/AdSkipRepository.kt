@@ -1,0 +1,559 @@
+package ca.gibert.podcastplayer.adskip
+
+import android.content.Context
+import androidx.room.withTransaction
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import ca.gibert.podcastplayer.data.HttpStatusException
+import ca.gibert.podcastplayer.data.db.AdCatalogEntity
+import ca.gibert.podcastplayer.data.db.AdSkipMode
+import ca.gibert.podcastplayer.data.db.AppDatabase
+import ca.gibert.podcastplayer.data.db.DownloadedAdStatus
+import ca.gibert.podcastplayer.data.db.EpisodeFingerprintEntity
+import ca.gibert.podcastplayer.data.db.EpisodeSegmentEntity
+import ca.gibert.podcastplayer.data.db.SegmentSource
+import ca.gibert.podcastplayer.data.db.resolve
+import ca.gibert.podcastplayer.data.settings.SettingsStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+
+/**
+ * Finds and stores the ad segments of episodes:
+ * - ad chapters from the feed's chapters file and the audio's ID3 tags;
+ * - audio a downloaded episode shares with other episodes of the same podcast.
+ */
+class AdSkipRepository(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val httpClient: OkHttpClient,
+    private val json: Json,
+    private val settings: SettingsStore,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val dao = db.adSkipDao()
+
+    fun segments(episodeId: Long): Flow<List<EpisodeSegmentEntity>> = dao.observeSegments(episodeId)
+
+    /** The mode that applies to an episode: its podcast's, or the global one for Default. */
+    suspend fun modeFor(episodeId: Long): AdSkipMode {
+        val e = db.episodeDao().get(episodeId) ?: return AdSkipMode.OFF
+        return modeForPodcast(e.podcastId)
+    }
+
+    suspend fun modeForPodcast(podcastId: Long): AdSkipMode {
+        val own = db.podcastDao().getSettings(podcastId)?.adSkipMode ?: AdSkipMode.DEFAULT
+        return own.resolve(settings.current().adSkipMode)
+    }
+
+    /** The mode that applies to a podcast, following changes to its setting and the global one. */
+    fun modeForPodcastFlow(podcastId: Long): Flow<AdSkipMode> =
+        combine(db.podcastDao().observeSettings(podcastId), settings.settings) { own, global ->
+            (own?.adSkipMode ?: AdSkipMode.DEFAULT).resolve(global.adSkipMode)
+        }.distinctUntilChanged()
+
+    /** "Not an ad": never skip this segment, and don't skip the same audio in other episodes. */
+    suspend fun reject(segmentId: Long) {
+        dao.reject(segmentId)
+        updateCatalogFor(segmentId, rejected = true)
+    }
+
+    /** Undoes [reject] for one segment. */
+    suspend fun restore(segmentId: Long) {
+        dao.restore(segmentId)
+        updateCatalogFor(segmentId, rejected = false)
+    }
+
+    /** Whether the episode's audio has been fingerprinted and compared with other episodes. */
+    fun analyzed(episodeId: Long): Flow<Boolean> = dao.observeHasFingerprint(episodeId, Fingerprinter.VERSION)
+
+    /** The latest analysis of the episode (queued, running, failed or done), if any is known. */
+    fun analysis(episodeId: Long): Flow<AnalysisStatus?> =
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow(AdAnalysisWorker.workName(episodeId))
+            .map { infos -> infos.lastOrNull()?.let(AnalysisStatus::from) }
+
+    /** Every analysis WorkManager still knows about (finished ones are kept for about a day). */
+    fun analyses(): Flow<List<AnalysisJob>> =
+        WorkManager.getInstance(context)
+            .getWorkInfosByTagFlow(AdAnalysisWorker.TAG)
+            .map { infos ->
+                infos.mapNotNull { info ->
+                    val id = AdAnalysisWorker.episodeIdOf(info) ?: return@mapNotNull null
+                    val item = db.episodeDao().getWithPodcast(id) ?: return@mapNotNull null
+                    val ads = dao.segments(id).count { !it.rejected }
+                    AnalysisJob(id, item.episode.title, item.podcast.title, AnalysisStatus.from(info), ads)
+                }.sortedBy { it.status.state.ordinal }
+            }
+
+    /** Checks one downloaded episode now, even if the podcast's ad skipping is off. */
+    fun check(episodeId: Long) = AdAnalysisWorker.enqueue(context, episodeId, force = true)
+
+    /** Every downloaded episode with its check state. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun downloadedStatus(): Flow<List<DownloadedAdStatus>> =
+        settings.settings.map { it.adSkipMode }.distinctUntilChanged().flatMapLatest { global ->
+            dao.observeDownloadedAdStatus(Fingerprinter.VERSION, global.name)
+        }
+
+    /** Result of [checkAllDownloaded]: what was queued, and why nothing was if so. */
+    data class CheckAllResult(val queued: Int, val podcastsWithSkipping: Int)
+
+    /**
+     * Catch-up: queues every unchecked download of the podcasts that skip ads. Run at app start,
+     * after each feed refresh and when skipping is turned on. Already-queued checks are left as
+     * they are; ones that failed are left to their Retry button until WorkManager forgets them
+     * (about a day), so an undecodable file isn't retried on every start.
+     */
+    suspend fun checkAllDownloaded(): CheckAllResult {
+        val podcasts = dao.adSkippingPodcasts(settings.current().adSkipMode.name)
+        val workManager = WorkManager.getInstance(context)
+        var queued = 0
+        for (podcastId in podcasts) {
+            for (id in dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE)) {
+                val last = workManager.getWorkInfosForUniqueWorkFlow(AdAnalysisWorker.workName(id)).first().lastOrNull()
+                if (last?.state == WorkInfo.State.FAILED) continue
+                AdAnalysisWorker.enqueue(context, id)
+                queued++
+            }
+        }
+        return CheckAllResult(queued, podcasts.size)
+    }
+
+    /** Called after a podcast's setting changes; analyses its existing downloads if skipping is now on. */
+    suspend fun onModeChanged(podcastId: Long) {
+        if (modeForPodcast(podcastId) == AdSkipMode.OFF) return
+        dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE)
+            .forEach { AdAnalysisWorker.enqueue(context, it) }
+    }
+
+    /** Called when an episode finishes downloading. */
+    suspend fun onDownloaded(episodeId: Long) {
+        if (modeFor(episodeId) != AdSkipMode.OFF) AdAnalysisWorker.enqueue(context, episodeId)
+    }
+
+    // ---- Chapters ----
+
+    /** Loads ad chapters from the episode's `<podcast:chapters>` file, if it has one. */
+    suspend fun loadFeedChapters(episodeId: Long) {
+        val episode = db.episodeDao().get(episodeId) ?: return
+        val url = episode.chaptersUrl ?: return
+        val text = withContext(Dispatchers.IO) {
+            httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (!response.isSuccessful) throw HttpStatusException(response.code)
+                response.body?.string() ?: ""
+            }
+        }
+        val chapters = withContext(Dispatchers.Default) { ChapterJson.parse(json, text) }
+        saveChapters(episodeId, SegmentSource.CHAPTER_FEED, chapters, episode.durationSec?.times(1000))
+    }
+
+    /** Stores ad chapters read from the audio's ID3 tags during playback. */
+    suspend fun saveId3Chapters(episodeId: Long, chapters: List<Chapter>, durationMs: Long?) =
+        saveChapters(episodeId, SegmentSource.CHAPTER_ID3, chapters, durationMs)
+
+    private suspend fun saveChapters(episodeId: Long, source: SegmentSource, chapters: List<Chapter>, durationMs: Long?) {
+        val ranges = AdChapters.adRanges(chapters, durationMs)
+        db.withTransaction {
+            val rejected = dao.segmentsFrom(episodeId, source).filter { it.rejected }
+            dao.deleteSegments(episodeId, source)
+            dao.insertSegments(
+                ranges.map { r ->
+                    EpisodeSegmentEntity(
+                        episodeId = episodeId,
+                        startMs = r.startMs,
+                        endMs = r.endMs,
+                        source = source,
+                        label = r.label,
+                        rejected = rejected.any { it.startMs == r.startMs && it.endMs == r.endMs },
+                    )
+                },
+            )
+        }
+    }
+
+    // ---- Repeated audio ----
+
+    /**
+     * Fingerprints a downloaded episode, compares it with the podcast's other recent
+     * fingerprints and stores the shared stretches as segments on both episodes.
+     * Returns false when there was nothing to analyse (not downloaded, turned off).
+     */
+    suspend fun analyze(
+        episodeId: Long,
+        force: Boolean = false,
+        isStopped: () -> Boolean = { false },
+        onProgress: (Float) -> Unit = {},
+    ): Boolean {
+        val item = db.episodeDao().getWithPodcast(episodeId) ?: return false
+        if (!force && modeFor(episodeId) == AdSkipMode.OFF) return false
+        val podcastId = item.podcast.id
+
+        // Chapters are cheap; fetch them too so downloaded episodes are ready offline.
+        if (item.episode.chaptersUrl != null) {
+            try {
+                loadFeedChapters(episodeId)
+            } catch (e: IOException) {
+                // Offline or a broken chapters link: the audio analysis still runs.
+            } catch (e: kotlinx.serialization.SerializationException) {
+                // Not a chapters file.
+            }
+        }
+
+        val existing = dao.fingerprint(episodeId)?.takeIf { it.version == Fingerprinter.VERSION }
+        val hashes = if (existing != null) {
+            Fingerprinter.fromBytes(existing.hashes)
+        } else {
+            val path = item.download?.takeIf { item.isDownloaded }?.localPath ?: return false
+            if (!File(path).exists()) return false
+            val fresh = withContext(Dispatchers.Default) { PcmDecoder.fingerprint(path, isStopped, onProgress) }
+            dao.upsertFingerprint(
+                EpisodeFingerprintEntity(
+                    episodeId = episodeId,
+                    podcastId = podcastId,
+                    version = Fingerprinter.VERSION,
+                    hashes = Fingerprinter.toBytes(fresh),
+                    createdAt = clock(),
+                ),
+            )
+            fresh
+        }
+        onProgress(1f)
+        if (hashes.size < MIN_FRAMES) return true
+        val now = clock()
+        val mine = mutableListOf<Span>()
+
+        // 1. Known ads from the catalog, found in any podcast.
+        val fromCatalog = matchCatalog(hashes, now, isStopped)
+        mine += fromCatalog
+
+        // 2. Audio shared with this podcast's other recent episodes; marked on both sides.
+        val pairwise = mutableListOf<Span>()
+        val others = dao.recentFingerprinted(podcastId, Fingerprinter.VERSION, episodeId, COMPARE_WITH)
+        for (otherId in others) {
+            if (isStopped()) return true
+            val other = dao.fingerprint(otherId) ?: continue
+            val otherHashes = Fingerprinter.fromBytes(other.hashes)
+            val maxFrames = minOf(MAX_FRAMES, minOf(hashes.size, otherHashes.size) / 2)
+            if (maxFrames < MIN_FRAMES) continue
+            val matches = withContext(Dispatchers.Default) {
+                RepeatMatcher.find(hashes, otherHashes, MIN_FRAMES, maxFrames)
+            }
+            if (matches.isEmpty()) continue
+            val otherSegments = dao.segmentsFrom(otherId, SegmentSource.REPEAT).map { it.toSpan() }
+            val theirs = mutableListOf<Span>()
+            for (m in matches) {
+                val there = Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd))
+                // Audio the user already rejected in the other episode stays rejected here.
+                val rejected = SegmentMath.coversRejected(otherSegments, there)
+                pairwise += Span(Fingerprinter.timeMs(m.aStart), Fingerprinter.timeMs(m.aEnd), rejected)
+                theirs += there.copy(rejected = rejected)
+            }
+            storeRepeats(otherId, theirs)
+        }
+        mine += pairwise
+        storeRepeats(episodeId, mine)
+
+        // 3. New ads go into the catalog: repeats and ad chapters it doesn't know yet.
+        val chapterAds = dao.segments(episodeId).filter { it.source != SegmentSource.REPEAT && !it.rejected }
+            .map { it.toSpan() }
+        val known = fromCatalog
+        val added = mutableListOf<NewAd>()
+        for (ad in SegmentMath.union(pairwise.filter { !it.rejected } + chapterAds, gapMs = 0)) {
+            if (known.any { SegmentMath.overlapMs(it, ad) * 2 >= ad.lengthMs }) continue
+            addToCatalog(hashes, ad, rejected = false, podcastId = podcastId, now = now)?.let(added::add)
+        }
+
+        // 4. Episodes checked earlier, of any podcast, may contain the new ads too. Their
+        // fingerprints are stored, so this needs no decoding.
+        searchDownloadsFor(added, exclude = episodeId, isStopped = isStopped)
+
+        dao.pruneFingerprints(podcastId, Fingerprinter.VERSION, KEEP_FINGERPRINTS)
+        dao.pruneCatalog(Fingerprinter.VERSION, now - CATALOG_EXPIRY_MS)
+        dao.capCatalog(CATALOG_MAX_ENTRIES)
+        return true
+    }
+
+    // ---- Ad catalog ----
+
+    /** Spans of the episode with [hashes] that match catalog entries; rejected entries give rejected spans. */
+    private suspend fun matchCatalog(hashes: IntArray, now: Long, isStopped: () -> Boolean): List<Span> {
+        val catalog = dao.catalog(Fingerprinter.VERSION)
+        if (catalog.isEmpty()) return emptyList()
+        val found = mutableListOf<Span>()
+        val seen = mutableListOf<Long>()
+        withContext(Dispatchers.Default) {
+            val index = RepeatMatcher.Index(hashes)
+            for (entry in catalog) {
+                if (isStopped()) break
+                val ad = Fingerprinter.fromBytes(entry.hashes)
+                val matches = RepeatMatcher.find(ad, index, minOf(CATALOG_MIN_FRAMES, ad.size), ad.size)
+                if (matches.isEmpty()) continue
+                seen += entry.id
+                for (m in matches) {
+                    found += Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd), entry.rejected)
+                }
+            }
+        }
+        if (seen.isNotEmpty()) dao.touchCatalog(seen, now)
+        return found
+    }
+
+    /** Stores the hashes of [span] (in the episode with [hashes]) as a catalog entry. */
+    private suspend fun addToCatalog(hashes: IntArray, span: Span, rejected: Boolean, podcastId: Long?, now: Long): NewAd? {
+        val from = Fingerprinter.indexAt(span.startMs).coerceIn(0, hashes.size)
+        val to = Fingerprinter.indexAt(span.endMs).coerceIn(from, hashes.size)
+        if (to - from < CATALOG_MIN_FRAMES || to - from > MAX_FRAMES) return null
+        val slice = hashes.copyOfRange(from, to)
+        val id = dao.insertCatalog(
+            AdCatalogEntity(
+                version = Fingerprinter.VERSION,
+                hashes = Fingerprinter.toBytes(slice),
+                lengthMs = span.lengthMs,
+                rejected = rejected,
+                sourcePodcastId = podcastId,
+                firstSeenAt = now,
+                lastSeenAt = now,
+                matchCount = 1,
+            ),
+        )
+        return NewAd(id, slice, rejected)
+    }
+
+    /** A catalog entry just added, with its hashes decoded. */
+    private class NewAd(val id: Long, val hashes: IntArray, val rejected: Boolean)
+
+    /**
+     * Searches downloaded, unplayed, already-fingerprinted episodes (except [exclude]) for [ads]
+     * and stores what is found. Stored fingerprints only, so it is quick.
+     */
+    private suspend fun searchDownloadsFor(ads: List<NewAd>, exclude: Long, isStopped: () -> Boolean = { false }) {
+        if (ads.isEmpty()) return
+        val seen = mutableSetOf<Long>()
+        for (episodeId in dao.searchableEpisodes(Fingerprinter.VERSION, exclude)) {
+            if (isStopped()) break
+            val fingerprint = dao.fingerprint(episodeId) ?: continue
+            val found = withContext(Dispatchers.Default) {
+                val index = RepeatMatcher.Index(Fingerprinter.fromBytes(fingerprint.hashes))
+                ads.flatMap { ad ->
+                    RepeatMatcher.find(ad.hashes, index, minOf(CATALOG_MIN_FRAMES, ad.hashes.size), ad.hashes.size)
+                        .map { m ->
+                            seen += ad.id
+                            Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd), ad.rejected)
+                        }
+                }
+            }
+            storeRepeats(episodeId, found)
+        }
+        if (seen.isNotEmpty()) dao.touchCatalog(seen.toList(), clock())
+    }
+
+    /**
+     * Merges catalog entries from a backup. The same ad (half or more of its audio matching an
+     * entry already here) updates that entry: rejected if either is, the later last-heard time and
+     * the larger match count. New ads are added with their dates, unless already expired or from
+     * another fingerprint version, and then searched for in the downloads. Nothing is deleted.
+     * Returns how many entries were added.
+     */
+    suspend fun mergeCatalog(incoming: List<AdCatalogEntity>): Int {
+        val now = clock()
+        val existing = dao.catalog(Fingerprinter.VERSION)
+            .map { it to Fingerprinter.fromBytes(it.hashes) }
+            .toMutableList()
+        val added = mutableListOf<NewAd>()
+        for (entry in incoming) {
+            if (entry.version != Fingerprinter.VERSION || entry.lastSeenAt < now - CATALOG_EXPIRY_MS) continue
+            val ad = Fingerprinter.fromBytes(entry.hashes)
+            if (ad.size < CATALOG_MIN_FRAMES) continue
+            val same = withContext(Dispatchers.Default) {
+                val index = RepeatMatcher.Index(ad)
+                existing.firstOrNull { (_, hashes) ->
+                    val min = minOf(CATALOG_MIN_FRAMES, hashes.size, ad.size)
+                    val matched = RepeatMatcher.find(hashes, index, min, hashes.size).sumOf { it.length }
+                    matched * 2 >= minOf(hashes.size, ad.size)
+                }
+            }
+            if (same != null) {
+                val (here, _) = same
+                dao.updateCatalogEntry(
+                    here.id,
+                    rejected = here.rejected || entry.rejected,
+                    lastSeenAt = maxOf(here.lastSeenAt, entry.lastSeenAt),
+                    matchCount = maxOf(here.matchCount, entry.matchCount),
+                )
+            } else {
+                val id = dao.insertCatalog(
+                    AdCatalogEntity(
+                        version = entry.version,
+                        hashes = entry.hashes,
+                        lengthMs = entry.lengthMs,
+                        rejected = entry.rejected,
+                        sourcePodcastId = null,
+                        firstSeenAt = entry.firstSeenAt,
+                        lastSeenAt = entry.lastSeenAt,
+                        matchCount = entry.matchCount,
+                    ),
+                )
+                val stored = AdCatalogEntity(
+                    id, entry.version, entry.hashes, entry.lengthMs, entry.rejected, null,
+                    entry.firstSeenAt, entry.lastSeenAt, entry.matchCount,
+                )
+                existing += stored to ad
+                added += NewAd(id, ad, entry.rejected)
+            }
+        }
+        dao.capCatalog(CATALOG_MAX_ENTRIES)
+        searchDownloadsFor(added, exclude = -1)
+        return added.size
+    }
+
+    /**
+     * Catalog entries for a backup: every "Not an ad" entry, then known ads most recently heard
+     * first until [BACKUP_CATALOG_BYTES] of fingerprints.
+     */
+    suspend fun catalogForBackup(): List<AdCatalogEntity> {
+        val all = dao.catalog(Fingerprinter.VERSION)
+        val out = all.filter { it.rejected }.toMutableList()
+        var bytes = out.sumOf { it.hashes.size.toLong() }
+        for (e in all.filter { !it.rejected }.sortedByDescending { it.lastSeenAt }) {
+            if (bytes + e.hashes.size > BACKUP_CATALOG_BYTES) break
+            out += e
+            bytes += e.hashes.size
+        }
+        return out
+    }
+
+    /**
+     * Carries a "Not an ad" (or a restore) into the catalog: entries for the same audio are
+     * marked, so it is treated the same in every podcast. A rejected stretch the catalog doesn't
+     * have yet is added as a rejected entry. Needs the episode's fingerprint.
+     */
+    private suspend fun updateCatalogFor(segmentId: Long, rejected: Boolean) {
+        val segment = dao.segment(segmentId) ?: return
+        val fingerprint = dao.fingerprint(segment.episodeId)?.takeIf { it.version == Fingerprinter.VERSION } ?: return
+        val hashes = Fingerprinter.fromBytes(fingerprint.hashes)
+        val span = Span(segment.startMs, segment.endMs)
+        val from = Fingerprinter.indexAt(span.startMs).coerceIn(0, hashes.size)
+        val to = Fingerprinter.indexAt(span.endMs).coerceIn(from, hashes.size)
+        if (to - from < CATALOG_MIN_FRAMES) return
+        val slice = hashes.copyOfRange(from, to)
+        val hits = withContext(Dispatchers.Default) {
+            val index = RepeatMatcher.Index(slice)
+            dao.catalog(Fingerprinter.VERSION).mapNotNull { entry ->
+                val ad = Fingerprinter.fromBytes(entry.hashes)
+                val matched = RepeatMatcher.find(ad, index, minOf(CATALOG_MIN_FRAMES, ad.size, slice.size), ad.size)
+                    .sumOf { it.length }
+                if (matched * 2 >= ad.size) NewAd(entry.id, ad, rejected) else null
+            }
+        }
+        if (hits.isNotEmpty()) {
+            dao.setCatalogRejected(hits.map { it.id }, rejected)
+            // Other downloads with the same audio stop skipping it too.
+            if (rejected) searchDownloadsFor(hits, exclude = segment.episodeId)
+        } else if (rejected) {
+            val added = addToCatalog(hashes, span, rejected = true, podcastId = fingerprint.podcastId, now = clock())
+            if (added != null) searchDownloadsFor(listOf(added), exclude = segment.episodeId)
+        }
+    }
+
+    /** Known ads and known not-ads in the catalog. */
+    fun catalogCounts(): Flow<Pair<Int, Int>> =
+        combine(
+            dao.observeCatalogCount(Fingerprinter.VERSION, rejected = false),
+            dao.observeCatalogCount(Fingerprinter.VERSION, rejected = true),
+        ) { ads, notAds -> ads to notAds }
+
+    suspend fun clearCatalog() = dao.clearCatalog()
+
+    private suspend fun storeRepeats(episodeId: Long, incoming: List<Span>) {
+        if (incoming.isEmpty()) return
+        db.withTransaction {
+            val existing = dao.segmentsFrom(episodeId, SegmentSource.REPEAT).map { it.toSpan() }
+            val combined = SegmentMath.combine(existing, incoming)
+            dao.deleteSegments(episodeId, SegmentSource.REPEAT)
+            dao.insertSegments(
+                combined.map {
+                    EpisodeSegmentEntity(
+                        episodeId = episodeId,
+                        startMs = it.startMs,
+                        endMs = it.endMs,
+                        source = SegmentSource.REPEAT,
+                        rejected = it.rejected,
+                    )
+                },
+            )
+        }
+    }
+
+    private fun EpisodeSegmentEntity.toSpan() = Span(startMs, endMs, rejected)
+
+    companion object {
+        /** Repeats shorter than this are jingles and stingers, not ads. */
+        const val MIN_REPEAT_MS = 20_000
+        const val MAX_REPEAT_MS = 10 * 60_000
+        val MIN_FRAMES = MIN_REPEAT_MS / Fingerprinter.HOP_MS
+        val MAX_FRAMES = MAX_REPEAT_MS / Fingerprinter.HOP_MS
+
+        /** How many of the podcast's other episodes a new one is compared with. */
+        const val COMPARE_WITH = 12
+
+        /** Fingerprints kept per podcast for episodes no longer downloaded. */
+        const val KEEP_FINGERPRINTS = 15
+
+        /** Shortest catalog entry, and the least of an entry that must match (15 s). */
+        val CATALOG_MIN_FRAMES = 15_000 / Fingerprinter.HOP_MS
+
+        /** Ads not heard for this long are dropped from the catalog: campaigns end. */
+        const val CATALOG_EXPIRY_MS = 90L * 24 * 60 * 60 * 1000
+        const val CATALOG_MAX_ENTRIES = 2_000
+
+        /** Budget for known ads in the backup file (raw fingerprint bytes, before Base64). */
+        const val BACKUP_CATALOG_BYTES = 2_000_000L
+
+        /** Most downloads of one podcast queued at once. */
+        const val MAX_QUEUE = 100
+    }
+}
+
+/** Where an episode's ad analysis stands. [progress] is 0..1 while running, null when unknown. */
+data class AnalysisStatus(val state: State, val progress: Float? = null, val error: String? = null) {
+    /** In display order. */
+    enum class State { RUNNING, WAITING, FAILED, DONE }
+
+    companion object {
+        fun from(info: WorkInfo): AnalysisStatus = when (info.state) {
+            WorkInfo.State.RUNNING -> {
+                val p = info.progress.getFloat(AdAnalysisWorker.KEY_PROGRESS, -1f)
+                // -1: started but waiting for another episode's analysis to finish.
+                if (p < 0f) AnalysisStatus(State.WAITING) else AnalysisStatus(State.RUNNING, p)
+            }
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> AnalysisStatus(State.WAITING)
+            WorkInfo.State.FAILED -> AnalysisStatus(
+                State.FAILED,
+                error = info.outputData.getString(AdAnalysisWorker.KEY_ERROR) ?: "Analysis failed",
+            )
+            WorkInfo.State.CANCELLED -> AnalysisStatus(State.FAILED, error = "Cancelled")
+            WorkInfo.State.SUCCEEDED -> AnalysisStatus(State.DONE)
+        }
+    }
+}
+
+/** An episode's analysis for the Ad detection screen; [adsFound] counts segments not rejected. */
+data class AnalysisJob(
+    val episodeId: Long,
+    val episodeTitle: String,
+    val podcastTitle: String,
+    val status: AnalysisStatus,
+    val adsFound: Int,
+)

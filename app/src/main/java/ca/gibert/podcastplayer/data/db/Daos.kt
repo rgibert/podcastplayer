@@ -121,7 +121,8 @@ interface EpisodeDao {
         UPDATE episodes SET title = :title, description = :description, durationSec = :durationSec,
             enclosureUrl = :enclosureUrl, enclosureType = :enclosureType,
             enclosureLength = :enclosureLength, imageUrl = :imageUrl,
-            episodeNumber = :episodeNumber, seasonNumber = :seasonNumber
+            episodeNumber = :episodeNumber, seasonNumber = :seasonNumber,
+            chaptersUrl = :chaptersUrl
         WHERE podcastId = :podcastId AND guid = :guid
         """,
     )
@@ -137,6 +138,7 @@ interface EpisodeDao {
         imageUrl: String?,
         episodeNumber: Int?,
         seasonNumber: Int?,
+        chaptersUrl: String?,
     )
 
     @Query("UPDATE episodes SET positionMs = :positionMs, playedState = :state, lastPlayedAt = :now WHERE id = :id")
@@ -348,3 +350,157 @@ interface SyncDao {
     @Query("DELETE FROM sync_subscription_changes")
     suspend fun clearSubscriptionChanges()
 }
+
+@Dao
+interface AdSkipDao {
+    @Query("SELECT * FROM episode_segments WHERE episodeId = :episodeId ORDER BY startMs")
+    fun observeSegments(episodeId: Long): Flow<List<EpisodeSegmentEntity>>
+
+    @Query("SELECT * FROM episode_segments WHERE episodeId = :episodeId ORDER BY startMs")
+    suspend fun segments(episodeId: Long): List<EpisodeSegmentEntity>
+
+    @Query("SELECT * FROM episode_segments WHERE episodeId = :episodeId AND source = :source ORDER BY startMs")
+    suspend fun segmentsFrom(episodeId: Long, source: SegmentSource): List<EpisodeSegmentEntity>
+
+    @Query("DELETE FROM episode_segments WHERE episodeId = :episodeId AND source = :source")
+    suspend fun deleteSegments(episodeId: Long, source: SegmentSource)
+
+    @Insert
+    suspend fun insertSegments(segments: List<EpisodeSegmentEntity>)
+
+    @Query("UPDATE episode_segments SET rejected = 1 WHERE id = :id")
+    suspend fun reject(id: Long)
+
+    /** Every downloaded episode with whether it has been checked for repeated ads and how many ads it has. */
+    @Query(
+        """
+        SELECT e.id AS episodeId, e.title AS episodeTitle, e.podcastId AS podcastId, p.title AS podcastTitle,
+            CASE WHEN s.adSkipMode IS NULL OR s.adSkipMode = 'DEFAULT' THEN :global ELSE s.adSkipMode END AS adSkipMode,
+            EXISTS(SELECT 1 FROM episode_fingerprints f WHERE f.episodeId = e.id AND f.version = :version) AS checked,
+            (SELECT COUNT(*) FROM episode_segments g WHERE g.episodeId = e.id AND g.rejected = 0) AS ads
+        FROM episodes e
+        INNER JOIN downloads d ON d.episodeId = e.id
+        INNER JOIN podcasts p ON p.id = e.podcastId
+        LEFT JOIN podcast_settings s ON s.podcastId = e.podcastId
+        WHERE d.status = 'DONE'
+        ORDER BY p.title COLLATE NOCASE, e.pubDate DESC
+        """,
+    )
+    fun observeDownloadedAdStatus(version: Int, global: String): Flow<List<DownloadedAdStatus>>
+
+    /** Podcasts whose effective mode (their own, or [global] for Default) isn't OFF. */
+    @Query(
+        """
+        SELECT p.id FROM podcasts p LEFT JOIN podcast_settings s ON s.podcastId = p.id
+        WHERE (CASE WHEN s.adSkipMode IS NULL OR s.adSkipMode = 'DEFAULT' THEN :global ELSE s.adSkipMode END) != 'OFF'
+        """,
+    )
+    suspend fun adSkippingPodcasts(global: String): List<Long>
+
+    @Query("SELECT * FROM episode_segments WHERE id = :id")
+    suspend fun segment(id: Long): EpisodeSegmentEntity?
+
+    // ---- Ad catalog ----
+
+    @Query("SELECT * FROM ad_catalog WHERE version = :version")
+    suspend fun catalog(version: Int): List<AdCatalogEntity>
+
+    @Insert
+    suspend fun insertCatalog(entry: AdCatalogEntity): Long
+
+    @Query("UPDATE ad_catalog SET lastSeenAt = :at, matchCount = matchCount + 1 WHERE id IN (:ids)")
+    suspend fun touchCatalog(ids: List<Long>, at: Long)
+
+    @Query("UPDATE ad_catalog SET rejected = :rejected WHERE id IN (:ids)")
+    suspend fun setCatalogRejected(ids: List<Long>, rejected: Boolean)
+
+    /** Drops entries of other fingerprint versions and ads not heard since [before]. */
+    @Query("DELETE FROM ad_catalog WHERE version != :version OR lastSeenAt < :before")
+    suspend fun pruneCatalog(version: Int, before: Long)
+
+    /** Keeps the [keep] most recently heard entries. */
+    @Query("DELETE FROM ad_catalog WHERE id NOT IN (SELECT id FROM ad_catalog ORDER BY lastSeenAt DESC LIMIT :keep)")
+    suspend fun capCatalog(keep: Int)
+
+    @Query("SELECT COUNT(*) FROM ad_catalog WHERE version = :version AND rejected = :rejected")
+    fun observeCatalogCount(version: Int, rejected: Boolean): Flow<Int>
+
+    @Query("UPDATE ad_catalog SET rejected = :rejected, lastSeenAt = :lastSeenAt, matchCount = :matchCount WHERE id = :id")
+    suspend fun updateCatalogEntry(id: Long, rejected: Boolean, lastSeenAt: Long, matchCount: Int)
+
+    /** Downloaded, not yet played episodes with a fingerprint: the ones worth searching for new catalog ads. */
+    @Query(
+        """
+        SELECT f.episodeId FROM episode_fingerprints f
+        INNER JOIN downloads d ON d.episodeId = f.episodeId
+        INNER JOIN episodes e ON e.id = f.episodeId
+        WHERE d.status = 'DONE' AND e.playedState != 'PLAYED' AND f.version = :version AND f.episodeId != :exclude
+        """,
+    )
+    suspend fun searchableEpisodes(version: Int, exclude: Long): List<Long>
+
+    @Query("DELETE FROM ad_catalog")
+    suspend fun clearCatalog()
+
+    @Query("UPDATE episode_segments SET rejected = 0 WHERE id = :id")
+    suspend fun restore(id: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM episode_fingerprints WHERE episodeId = :episodeId AND version = :version)")
+    fun observeHasFingerprint(episodeId: Long, version: Int): Flow<Boolean>
+
+    @Upsert
+    suspend fun upsertFingerprint(fingerprint: EpisodeFingerprintEntity)
+
+    @Query("SELECT * FROM episode_fingerprints WHERE episodeId = :episodeId")
+    suspend fun fingerprint(episodeId: Long): EpisodeFingerprintEntity?
+
+    /** Newest fingerprinted episodes of a podcast, by episode date. */
+    @Query(
+        """
+        SELECT f.episodeId FROM episode_fingerprints f INNER JOIN episodes e ON e.id = f.episodeId
+        WHERE f.podcastId = :podcastId AND f.version = :version AND f.episodeId != :exclude
+        ORDER BY e.pubDate DESC LIMIT :limit
+        """,
+    )
+    suspend fun recentFingerprinted(podcastId: Long, version: Int, exclude: Long, limit: Int): List<Long>
+
+    /**
+     * Drops a podcast's stale fingerprints, and those of episodes no longer downloaded beyond the
+     * [keep] newest (by episode date). Downloaded episodes always keep theirs.
+     */
+    @Query(
+        """
+        DELETE FROM episode_fingerprints WHERE podcastId = :podcastId AND (version != :version OR (
+            episodeId NOT IN (SELECT episodeId FROM downloads WHERE status = 'DONE')
+            AND episodeId NOT IN (
+                SELECT f.episodeId FROM episode_fingerprints f INNER JOIN episodes e ON e.id = f.episodeId
+                WHERE f.podcastId = :podcastId AND f.version = :version ORDER BY e.pubDate DESC LIMIT :keep
+            )
+        ))
+        """,
+    )
+    suspend fun pruneFingerprints(podcastId: Long, version: Int, keep: Int)
+
+    /** Downloaded episodes of a podcast that have no fingerprint of [version] yet, newest first. */
+    @Query(
+        """
+        SELECT e.id FROM episodes e INNER JOIN downloads d ON d.episodeId = e.id
+        WHERE e.podcastId = :podcastId AND d.status = 'DONE'
+            AND e.id NOT IN (SELECT episodeId FROM episode_fingerprints WHERE version = :version)
+        ORDER BY e.pubDate DESC LIMIT :limit
+        """,
+    )
+    suspend fun downloadedWithoutFingerprint(podcastId: Long, version: Int, limit: Int): List<Long>
+}
+
+/** A downloaded episode's ad-check state, for the Ad detection screen. */
+data class DownloadedAdStatus(
+    val episodeId: Long,
+    val episodeTitle: String,
+    val podcastId: Long,
+    val podcastTitle: String,
+    /** The effective mode (Default already resolved). */
+    val adSkipMode: AdSkipMode,
+    val checked: Boolean,
+    val ads: Int,
+)

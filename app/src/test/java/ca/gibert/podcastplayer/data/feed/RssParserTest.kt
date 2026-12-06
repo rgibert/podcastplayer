@@ -136,4 +136,28 @@ class RssParserTest {
         assertEquals("E14", EpisodeNumbers.label(14, null))
         assertNull(EpisodeNumbers.label(null, 2))
     }
+
+    @Test
+    fun `reads the Podcasting 2_0 chapters url`() {
+        val feed = parse(
+            """
+            <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+              <channel>
+                <title>Chapters</title>
+                <item>
+                  <guid>a</guid>
+                  <enclosure url="https://cdn.example.com/a.mp3" type="audio/mpeg"/>
+                  <podcast:chapters url="https://example.com/a.json" type="application/json+chapters"/>
+                </item>
+                <item>
+                  <guid>b</guid>
+                  <enclosure url="https://cdn.example.com/b.mp3" type="audio/mpeg"/>
+                </item>
+              </channel>
+            </rss>
+            """.trimIndent(),
+        )
+        assertEquals("https://example.com/a.json", feed.episodes[0].chaptersUrl)
+        assertNull(feed.episodes[1].chaptersUrl)
+    }
 }

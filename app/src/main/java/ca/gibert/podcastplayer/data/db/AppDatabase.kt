@@ -22,8 +22,11 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         PendingEpisodeAction::class,
         PendingSubscriptionChange::class,
         LibraryOrderEntity::class,
+        EpisodeSegmentEntity::class,
+        EpisodeFingerprintEntity::class,
+        AdCatalogEntity::class,
     ],
-    version = 7,
+    version = 9,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +37,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun folderDao(): FolderDao
     abstract fun syncDao(): SyncDao
     abstract fun libraryOrderDao(): LibraryOrderDao
+    abstract fun adSkipDao(): AdSkipDao
 
     companion object {
         /** v2: per-podcast "show archived episodes" toggle. */
@@ -105,9 +109,81 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8: commercial skipping (per-podcast mode, chapters URL, detected segments, fingerprints).
+         *
+         * Steps already done are skipped: test builds of the ad-skip branch used versions 6–8 for
+         * ad skipping and the catalog while main used them for episode numbers and auto-archive,
+         * so a test install's database can have any mix of them.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureMainColumns(db)
+                createAdSkip(db)
+            }
+        }
+
+        /** v9: catalog of known ads, matched across podcasts. Steps already done are skipped. */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureMainColumns(db)
+                createAdSkip(db)
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `ad_catalog` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `version` INTEGER NOT NULL, " +
+                        "`hashes` BLOB NOT NULL, `lengthMs` INTEGER NOT NULL, `rejected` INTEGER NOT NULL, " +
+                        "`sourcePodcastId` INTEGER, `firstSeenAt` INTEGER NOT NULL, `lastSeenAt` INTEGER NOT NULL, " +
+                        "`matchCount` INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ad_catalog_lastSeenAt` ON `ad_catalog` (`lastSeenAt`)")
+            }
+        }
+
+        /** Columns from main's v6 and v7, for test databases of the ad-skip branch that skipped them. */
+        private fun ensureMainColumns(db: SupportSQLiteDatabase) {
+            addColumnIfMissing(db, "episodes", "episodeNumber", "INTEGER")
+            addColumnIfMissing(db, "episodes", "seasonNumber", "INTEGER")
+            addColumnIfMissing(db, "podcast_settings", "autoArchiveRegex", "TEXT")
+        }
+
+        /** Ad-skip columns and tables; safe to run again. */
+        private fun createAdSkip(db: SupportSQLiteDatabase) {
+            addColumnIfMissing(db, "podcast_settings", "adSkipMode", "TEXT NOT NULL DEFAULT 'DEFAULT'")
+            addColumnIfMissing(db, "episodes", "chaptersUrl", "TEXT")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `episode_segments` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `episodeId` INTEGER NOT NULL, " +
+                    "`startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `source` TEXT NOT NULL, " +
+                    "`label` TEXT, `rejected` INTEGER NOT NULL, " +
+                    "FOREIGN KEY(`episodeId`) REFERENCES `episodes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_episode_segments_episodeId` ON `episode_segments` (`episodeId`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `episode_fingerprints` (" +
+                    "`episodeId` INTEGER NOT NULL, `podcastId` INTEGER NOT NULL, `version` INTEGER NOT NULL, " +
+                    "`hashes` BLOB NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`episodeId`), " +
+                    "FOREIGN KEY(`episodeId`) REFERENCES `episodes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_episode_fingerprints_podcastId` ON `episode_fingerprints` (`podcastId`)",
+            )
+        }
+
+        private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, definition: String) {
+            val exists = db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                val name = cursor.getColumnIndex("name")
+                var found = false
+                while (!found && cursor.moveToNext()) found = cursor.getString(name) == column
+                found
+            }
+            if (!exists) db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $definition")
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(
