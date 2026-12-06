@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -40,7 +39,7 @@ data class RestoreResult(
 
 /**
  * Phase A backup: a JSON snapshot of subscriptions, folders, episode state (archived
- * included), Up Next and the library's sort and custom order, written to a file the user picked with the system file picker.
+ * included), Up Next, the library's sort and custom order and the global playback effects, written to a file the user picked with the system file picker.
  */
 class BackupManager(
     private val context: Context,
@@ -64,6 +63,7 @@ class BackupManager(
         val folders = db.folderDao().getAll()
         val folderNames = folders.associate { it.id to it.name }
         val order = db.libraryOrderDao().getAll()
+        val appSettings = settings.current()
 
         return BackupFile(
             createdAt = Instant.ofEpochMilli(clock()).toString(),
@@ -85,7 +85,7 @@ class BackupManager(
                 BackupEpisodeRef(feed, e.guid, e.enclosureUrl)
             },
             library = BackupLibrary(
-                sort = settings.settings.first().librarySort,
+                sort = appSettings.librarySort,
                 podcastOrder = order.mapNotNull { o ->
                     keyId(o.itemKey, 'p')?.let(feedById::get)?.let { it to o.position }
                 }.toMap(),
@@ -93,6 +93,7 @@ class BackupManager(
                     keyId(o.itemKey, 'f')?.let(folderNames::get)?.let { it to o.position }
                 }.toMap(),
             ),
+            playback = BackupPlaybackEffects.from(appSettings.effects),
         )
     }
 
@@ -195,6 +196,16 @@ class BackupManager(
         var updated = 0
         var restoreCustomSort = false
         db.withTransaction {
+            // Per-show settings (speed and the rest) for shows that were already subscribed;
+            // newly subscribed ones got theirs above.
+            val podcastDao = db.podcastDao()
+            for (p in file.subscriptions) {
+                if (p in missing) continue
+                val pid = podcastId(p.feedUrl) ?: continue
+                BackupCodec.restoredSettings(podcastDao.getSettings(pid), p.settings, pid)
+                    ?.let { podcastDao.upsertSettings(it) }
+            }
+
             for (b in file.episodes) {
                 val local = find(b.feedUrl, b.guid, b.enclosureUrl) ?: continue
                 val takeState = BackupCodec.backupWins(local, b)
@@ -235,7 +246,10 @@ class BackupManager(
                 restoreCustomSort = true
             }
         }
-        if (restoreCustomSort) settings.update { it.copy(librarySort = LibrarySort.MANUAL) }
+        settings.update { s ->
+            val effects = BackupCodec.restoredEffects(s.effects, file.playback) ?: s.effects
+            s.copy(effects = effects, librarySort = if (restoreCustomSort) LibrarySort.MANUAL else s.librarySort)
+        }
 
         val alreadyQueued = db.queueDao().getAll().map { it.episodeId }.toHashSet()
         val toQueue = file.upNext.mapNotNull { find(it.feedUrl, it.guid, it.enclosureUrl)?.id }
