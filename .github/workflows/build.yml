@@ -89,14 +89,12 @@ jobs:
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          # Debug builds always show the commit, tagged or not.
-          sha="${PR_HEAD_SHA:-$GITHUB_SHA}"
-          echo "APP_GIT_SHA=${sha:0:7}" >> "$GITHUB_ENV"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             echo "APP_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           else
             # Test builds carry the commit instead of a version tag; the run
             # number keeps versionCode numeric and increasing.
+            sha="${PR_HEAD_SHA:-$GITHUB_SHA}"
             echo "APP_VERSION_NAME=${sha:0:7}" >> "$GITHUB_ENV"
             echo "APP_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           fi
