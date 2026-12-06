@@ -12,7 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
@@ -37,6 +38,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -54,6 +57,8 @@ import ca.gibert.podcastplayer.ui.common.EmptyState
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,12 +73,24 @@ fun PodcastsScreen(
     val scope = rememberCoroutineScope()
     val library by c.podcasts.library.collectAsStateWithLifecycle(null)
     val folders by c.folders.all.collectAsStateWithLifecycle(null)
+    val order by c.folders.order.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     var refreshing by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
 
-    val tiles = remember(library, folders, settings.librarySort) {
-        Library.build(library.orEmpty(), folders.orEmpty(), settings.librarySort)
+    val tiles = remember(library, folders, settings.librarySort, order) {
+        Library.build(library.orEmpty(), folders.orEmpty(), settings.librarySort, order)
+    }
+    val shown = rememberTileOrder(tiles) { it.key }
+    val haptics = LocalHapticFeedback.current
+    val gridState = rememberLazyGridState()
+    val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
+        shown.move(from.index, to.index)
+    }
+
+    fun save() {
+        val switched = saveTileOrder(c, shown.settle(), settings.librarySort) { Library.positionsOf(tiles) }
+        if (switched) scope.launch { snackbar.showSnackbar("Library sorted by custom order") }
     }
 
     ScreenScaffold(
@@ -91,6 +108,7 @@ fun PodcastsScreen(
                         LibrarySort.LATEST_EPISODE to "Latest episode",
                         LibrarySort.NAME to "Name",
                         LibrarySort.DATE_ADDED to "Date added",
+                        LibrarySort.MANUAL to "Custom (hold and drag)",
                     ).forEach { (sort, label) ->
                         DropdownMenuItem(
                             text = { Text(label) },
@@ -155,21 +173,42 @@ fun PodcastsScreen(
                     }
                 }
                 else -> LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(settings.libraryGridSize.minTile),
                     contentPadding = PaddingValues(settings.libraryGridSize.spacing + 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(settings.libraryGridSize.spacing),
                     verticalArrangement = Arrangement.spacedBy(settings.libraryGridSize.spacing),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(tiles, key = { it.key }) { item ->
-                        when (item) {
-                            is LibraryItem.Show -> PodcastTile(
-                                item.podcast,
-                                settings.libraryGridSize,
-                                onClick = { onOpenPodcast(item.podcast.podcast.id) },
-                            )
-                            is LibraryItem.Folder ->
-                                FolderTile(item, settings.libraryGridSize, onClick = { onOpenFolder(item.folder.id) })
+                    itemsIndexed(shown.tiles, key = { _, it -> it.key }) { index, item ->
+                        ReorderableItem(reorderState, key = item.key) { isDragging ->
+                            val tileModifier = Modifier
+                                .dragLift(isDragging)
+                                .longPressDraggableHandle(
+                                    onDragStarted = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        shown.dragging = true
+                                    },
+                                    onDragStopped = { save() },
+                                )
+                                .moveActions(index, shown.tiles.size) { to ->
+                                    shown.move(index, to)
+                                    save()
+                                }
+                            when (item) {
+                                is LibraryItem.Show -> PodcastTile(
+                                    item.podcast,
+                                    settings.libraryGridSize,
+                                    onClick = { onOpenPodcast(item.podcast.podcast.id) },
+                                    modifier = tileModifier,
+                                )
+                                is LibraryItem.Folder -> FolderTile(
+                                    item,
+                                    settings.libraryGridSize,
+                                    onClick = { onOpenFolder(item.folder.id) },
+                                    modifier = tileModifier,
+                                )
+                            }
                         }
                     }
                 }
@@ -179,9 +218,14 @@ fun PodcastsScreen(
 }
 
 @Composable
-internal fun PodcastTile(p: PodcastWithCounts, size: LibraryGridSize, onClick: () -> Unit) {
+internal fun PodcastTile(
+    p: PodcastWithCounts,
+    size: LibraryGridSize,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clickable(onClick = onClick)

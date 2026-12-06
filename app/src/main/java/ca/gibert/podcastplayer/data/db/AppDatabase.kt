@@ -21,8 +21,9 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         PodcastFolderEntity::class,
         PendingEpisodeAction::class,
         PendingSubscriptionChange::class,
+        LibraryOrderEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -32,6 +33,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun queueDao(): QueueDao
     abstract fun folderDao(): FolderDao
     abstract fun syncDao(): SyncDao
+    abstract fun libraryOrderDao(): LibraryOrderDao
 
     companion object {
         /** v2: per-podcast "show archived episodes" toggle. */
@@ -78,9 +80,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v5: custom (drag to reorder) order of library tiles. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `library_order` (" +
+                        "`itemKey` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`itemKey`))",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(

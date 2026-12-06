@@ -112,4 +112,46 @@ class LibraryTest {
         )
         assertEquals(listOf("Orphan"), items.labels())
     }
+
+    @Test
+    fun customOrderFollowsSavedPositionsAcrossShowsAndFolders() {
+        val items = Library.build(
+            podcasts = listOf(show(1, "Alpha"), show(2, "Bravo"), show(3, "Charlie", folder = 10), show(4, "Delta", folder = 10)),
+            folders = listOf(folder(10, "News")),
+            sort = LibrarySort.MANUAL,
+            order = mapOf("p2" to 0, "f10" to 1, "p1" to 2, "p4" to 0, "p3" to 1),
+        )
+        assertEquals(listOf("Bravo", "[News]", "Alpha"), items.labels())
+        val news = assertIs<LibraryItem.Folder>(items[1])
+        assertEquals(listOf("Delta", "Charlie"), news.podcasts.map { it.podcast.title })
+    }
+
+    @Test
+    fun customOrderPutsUnplacedTilesFirstNewestFirst() {
+        val items = Library.build(
+            podcasts = listOf(show(1, "Alpha", added = 1), show(2, "Bravo", added = 5), show(3, "Charlie", added = 9)),
+            folders = listOf(folder(10, "News", created = 7)),
+            sort = LibrarySort.MANUAL,
+            order = mapOf("p1" to 0, "p2" to 1),
+        )
+        assertEquals(listOf("Charlie", "[News]", "Alpha", "Bravo"), items.labels())
+    }
+
+    @Test
+    fun positionsOfReproducesTheCurrentLayoutAsCustomOrder() {
+        val podcasts = listOf(
+            show(1, "Alpha", latest = 30),
+            show(2, "Bravo", latest = 10),
+            show(3, "Charlie", latest = 20, folder = 10),
+            show(4, "Delta", latest = 40, folder = 10),
+        )
+        val folders = listOf(folder(10, "News"))
+        val before = Library.build(podcasts, folders, LibrarySort.LATEST_EPISODE)
+        val after = Library.build(podcasts, folders, LibrarySort.MANUAL, Library.positionsOf(before))
+        assertEquals(before.labels(), after.labels())
+        assertEquals(
+            listOf("Delta", "Charlie"),
+            assertIs<LibraryItem.Folder>(after.first { it is LibraryItem.Folder }).podcasts.map { it.podcast.title },
+        )
+    }
 }

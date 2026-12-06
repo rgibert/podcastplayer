@@ -194,6 +194,18 @@ data class PodcastFolderEntity(
     val folderId: Long,
 )
 
+/**
+ * Position of one tile in the library's custom ("drag to reorder") order. [itemKey] is the
+ * tile's key: `p<podcastId>` or `f<folderId>`. Positions are compared within one level
+ * (the top of the library, or the inside of one folder). Tiles without a row are new and
+ * show first. Ids are never reused, so rows left by unsubscribed shows are harmless.
+ */
+@Entity(tableName = "library_order")
+data class LibraryOrderEntity(
+    @PrimaryKey val itemKey: String,
+    val position: Int,
+)
+
 /** gPodder episode actions this app sends. Other actions (download, delete) are ignored on receipt. */
 enum class SyncAction { PLAY, NEW }
 

@@ -20,7 +20,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -60,6 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +81,8 @@ import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 
 /** Folder colours, stored by index. The first two are the app's teal and indigo. */
 internal val FolderColors: List<Pair<Color, String>> = listOf(
@@ -97,12 +102,17 @@ internal fun folderColor(index: Int): Color = FolderColors[index.mod(FolderColor
 
 /** Library tile for a folder: its colour, a 2×2 mosaic of the first shows, and its name. */
 @Composable
-internal fun FolderTile(item: LibraryItem.Folder, size: LibraryGridSize, onClick: () -> Unit) {
+internal fun FolderTile(
+    item: LibraryItem.Folder,
+    size: LibraryGridSize,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // Small tiles are too narrow for a readable name; TalkBack still reads it.
     val showName = size != LibraryGridSize.SMALL
     val shape = RoundedCornerShape(6.dp)
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(shape)
@@ -173,6 +183,8 @@ fun FolderScreen(
     val scope = rememberCoroutineScope()
     val folder by remember(folderId) { c.folders.folder(folderId) }.collectAsStateWithLifecycle(null)
     val library by c.podcasts.library.collectAsStateWithLifecycle(null)
+    val folders by c.folders.all.collectAsStateWithLifecycle(emptyList())
+    val order by c.folders.order.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -183,8 +195,20 @@ fun FolderScreen(
         if (folder != null) seen = true else if (seen) onBack()
     }
 
-    val podcasts = remember(library, settings.librarySort, folderId) {
-        Library.sortPodcasts(library.orEmpty().filter { it.folderId == folderId }, settings.librarySort)
+    val podcasts = remember(library, settings.librarySort, order, folderId) {
+        Library.sortPodcasts(library.orEmpty().filter { it.folderId == folderId }, settings.librarySort, order)
+    }
+    val shown = rememberTileOrder(podcasts) { Library.podcastKey(it.podcast.id) }
+    val haptics = LocalHapticFeedback.current
+    val gridState = rememberLazyGridState()
+    val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
+        shown.move(from.index, to.index)
+    }
+
+    fun save() {
+        saveTileOrder(c, shown.settle(), settings.librarySort) {
+            Library.positionsOf(Library.build(library.orEmpty(), folders, settings.librarySort, order))
+        }
     }
 
     ScreenScaffold(
@@ -217,14 +241,34 @@ fun FolderScreen(
                 }
             }
             else -> LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(settings.libraryGridSize.minTile),
                 contentPadding = PaddingValues(settings.libraryGridSize.spacing + 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(settings.libraryGridSize.spacing),
                 verticalArrangement = Arrangement.spacedBy(settings.libraryGridSize.spacing),
                 modifier = Modifier.fillMaxSize().padding(padding),
             ) {
-                items(podcasts, key = { it.podcast.id }) { p ->
-                    PodcastTile(p, settings.libraryGridSize, onClick = { onOpenPodcast(p.podcast.id) })
+                gridItemsIndexed(shown.tiles, key = { _, p -> Library.podcastKey(p.podcast.id) }) { index, p ->
+                    ReorderableItem(reorderState, key = Library.podcastKey(p.podcast.id)) { isDragging ->
+                        PodcastTile(
+                            p,
+                            settings.libraryGridSize,
+                            onClick = { onOpenPodcast(p.podcast.id) },
+                            modifier = Modifier
+                                .dragLift(isDragging)
+                                .longPressDraggableHandle(
+                                    onDragStarted = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        shown.dragging = true
+                                    },
+                                    onDragStopped = { save() },
+                                )
+                                .moveActions(index, shown.tiles.size) { to ->
+                                    shown.move(index, to)
+                                    save()
+                                },
+                        )
+                    }
                 }
             }
         }
