@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   feature + error type, and each distinct (feature, type, host) is sent at most once per
  *   [NETWORK_THROTTLE_MS]; the rest only leave a breadcrumb. This keeps volume bounded by the
  *   number of feeds rather than by how often the phone loses signal.
+ * - DNS failures ([IgnoredErrors]) only leave a breadcrumb.
  *
  * Everything is a no-op when Sentry wasn't initialised (no DSN, or the user opted out).
  */
@@ -57,6 +58,9 @@ object ErrorReports {
         val type = e.javaClass.simpleName.ifEmpty { e.javaClass.name }
 
         sink.breadcrumb(feature, "$type${status?.let { " ($it)" } ?: ""}${host?.let { " from $it" } ?: ""}")
+
+        // Keep the breadcrumb for context, but never send errors the app can't act on.
+        if (IgnoredErrors.isIgnored(e)) return
 
         if (isNetwork) {
             val key = listOf(feature, type, status?.toString().orEmpty(), host.orEmpty()).joinToString("|")
