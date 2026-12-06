@@ -5,6 +5,7 @@ import android.util.Xml
 import ca.gibert.podcastplayer.adskip.AdSkipRepository
 import ca.gibert.podcastplayer.adskip.AdSkipper
 import ca.gibert.podcastplayer.backup.BackupManager
+import ca.gibert.podcastplayer.backup.BackupWorker
 import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.feed.FeedFetcher
 import ca.gibert.podcastplayer.data.feed.RssParser
@@ -138,6 +139,9 @@ class AppContainer(context: Context) {
         settings = settings,
         newXmlParser = newXmlParser,
         syncRecorder = syncRecorder,
+        onArchiveChanged = {
+            if (syncPrefs.autoBackup && syncPrefs.backupUri != null) BackupWorker.enqueueSoon(appContext)
+        },
     )
 
     val syncEngine = SyncEngine(

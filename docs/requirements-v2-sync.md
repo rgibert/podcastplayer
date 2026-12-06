@@ -18,7 +18,7 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
 ## 2. Phase A — backup file
 
 - **BK-1** Settings › Backup & sync › "Backup file": the user creates a file with the system picker (`ACTION_CREATE_DOCUMENT`, default name `podcast-player-backup.json`). A single file, not a folder tree, so it works with Google Drive, Nextcloud, Syncthing folders and local storage alike. The app keeps a persistable read/write grant.
-- **BK-2** Automatic backup: daily WorkManager job (battery-not-low), overwriting the chosen file. Off until a file is chosen; can be turned off.
+- **BK-2** Automatic backup: daily WorkManager job (battery-not-low), overwriting the chosen file, plus a one-off backup a minute after episodes are archived or unarchived (by hand or by auto-archive), since that state isn't synced. Off until a file is chosen; can be turned off.
 - **BK-3** "Back up now" action. Shows the time of the last successful backup, or the last error.
 - **BK-4** "Restore from file" (`ACTION_OPEN_DOCUMENT`). Restore **merges**; it never deletes local subscriptions or episodes.
 - **BK-5** Backup contents (JSON, `formatVersion` 1):

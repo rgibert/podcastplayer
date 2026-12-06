@@ -55,6 +55,11 @@ class PodcastRepository(
     private val newXmlParser: () -> XmlPullParser,
     /** Records changes for the optional sync service; null when sync isn't wired (tests). */
     private val syncRecorder: SyncRecorder? = null,
+    /**
+     * Called after episodes are archived or unarchived. Archived state isn't synced, only kept
+     * in the backup file, so this schedules a backup rather than waiting for the daily one.
+     */
+    private val onArchiveChanged: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val podcasts = db.podcastDao()
@@ -182,6 +187,7 @@ class PodcastRepository(
                 e.toEntity(podcast.id, now).let { if (AutoArchive.matches(rule, it.title)) it.copy(archived = true) else it }
             }
             val inserted = episodes.insertAll(freshEntities)
+            if (freshEntities.zip(inserted).any { (e, rowId) -> rowId > 0 && e.archived }) onArchiveChanged()
             val previousLatest = podcast.latestEpisodeAt ?: 0L
             // Only episodes newer than what we'd already seen count as "new";
             // back-catalogue additions are stored quietly. Auto-archived episodes are
@@ -331,11 +337,15 @@ class PodcastRepository(
 
     suspend fun archive(ids: List<Long>) {
         episodes.setArchived(ids, true)
+        onArchiveChanged()
         queue.removeAll(ids)
         downloads.deleteAll(ids)
     }
 
-    suspend fun unarchive(ids: List<Long>) = episodes.setArchived(ids, false)
+    suspend fun unarchive(ids: List<Long>) {
+        episodes.setArchived(ids, false)
+        onArchiveChanged()
+    }
 
     /** Ids of [podcastId]'s unarchived episodes whose title matches [pattern] (none if it's blank or invalid). */
     suspend fun unarchivedMatching(podcastId: Long, pattern: String?): List<Long> {

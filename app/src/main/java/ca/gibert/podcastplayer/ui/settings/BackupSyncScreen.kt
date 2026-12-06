@@ -152,7 +152,7 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
             SwitchRow(
                 "Back up daily",
                 status.autoBackup && status.backupUri != null,
-                "Overwrites the file once a day",
+                "Overwrites the file once a day, and soon after you archive episodes",
                 enabled = status.backupUri != null,
             ) { c.syncPrefs.autoBackup = it }
             ClickRow(
