@@ -8,6 +8,7 @@ import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
 import ca.gibert.podcastplayer.data.repo.Library
 import ca.gibert.podcastplayer.data.settings.LibrarySort
+import ca.gibert.podcastplayer.data.settings.PlaybackEffects
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -27,6 +28,8 @@ data class BackupFile(
     val upNext: List<BackupEpisodeRef> = emptyList(),
     /** Podcasts grid sort and custom order. Absent from files made before drag to reorder. */
     val library: BackupLibrary? = null,
+    /** The global playback effects (speed, trim silence, volume boost). Absent from older files. */
+    val playback: BackupPlaybackEffects? = null,
 ) {
     companion object {
         const val FORMAT_VERSION = 1
@@ -84,6 +87,19 @@ data class BackupPodcastSettings(
             episodeSort = s.episodeSort,
             showArchived = s.showArchived,
         )
+    }
+}
+
+@Serializable
+data class BackupPlaybackEffects(
+    val speed: Float = 1.0f,
+    val trimSilence: Boolean = false,
+    val volumeBoost: Boolean = false,
+) {
+    fun toEffects() = PlaybackEffects(speed = speed, trimSilence = trimSilence, volumeBoost = volumeBoost)
+
+    companion object {
+        fun from(e: PlaybackEffects) = BackupPlaybackEffects(e.speed, e.trimSilence, e.volumeBoost)
     }
 }
 
@@ -178,6 +194,23 @@ object BackupCodec {
         library.folderOrder.forEach { (name, pos) ->
             folderIdsByName[name.lowercase()]?.let { add(LibraryOrderEntity(Library.folderKey(it), pos)) }
         }
+    }
+
+    /**
+     * The settings to store for a podcast that is already subscribed, or null to keep its own:
+     * the backup's apply only while the local ones are still the defaults, so a restore never
+     * undoes a change made on this install.
+     */
+    fun restoredSettings(local: PodcastSettingsEntity?, backup: BackupPodcastSettings?, podcastId: Long): PodcastSettingsEntity? {
+        if (backup == null) return null
+        if (local != null && local != PodcastSettingsEntity(podcastId = podcastId)) return null
+        return backup.toEntity(podcastId).takeIf { it != local }
+    }
+
+    /** The global playback effects to apply, or null to keep the local ones (changed from the defaults). */
+    fun restoredEffects(local: PlaybackEffects, backup: BackupPlaybackEffects?): PlaybackEffects? {
+        if (backup == null || local != PlaybackEffects()) return null
+        return backup.toEffects().takeIf { it != local }
     }
 
     /**

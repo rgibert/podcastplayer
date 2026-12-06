@@ -4,7 +4,9 @@ import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.db.LibraryOrderEntity
 import ca.gibert.podcastplayer.data.db.PlayedState
+import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
 import ca.gibert.podcastplayer.data.settings.LibrarySort
+import ca.gibert.podcastplayer.data.settings.PlaybackEffects
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -29,6 +31,7 @@ class BackupCodecTest {
             podcastOrder = mapOf("https://a/feed" to 0, "https://b/feed" to 1),
             folderOrder = mapOf("News" to 0),
         ),
+        playback = BackupPlaybackEffects(speed = 1.8f, trimSilence = true),
     )
 
     @Test
@@ -89,5 +92,31 @@ class BackupCodecTest {
             setOf(LibraryOrderEntity("p7", 2), LibraryOrderEntity("f4", 1)),
             rows.toSet(),
         )
+    }
+
+    @Test
+    fun filesWithoutPlaybackStillDecodeAndKeepLocalEffects() {
+        val file = BackupCodec.decode("""{"formatVersion":1}""")
+        assertEquals(null, file.playback)
+        assertEquals(null, BackupCodec.restoredEffects(PlaybackEffects(), file.playback))
+    }
+
+    @Test
+    fun globalSpeedIsRestoredOntoDefaultsOnly() {
+        val backup = BackupPlaybackEffects(speed = 1.8f, trimSilence = true)
+        assertEquals(PlaybackEffects(1.8f, trimSilence = true), BackupCodec.restoredEffects(PlaybackEffects(), backup))
+        assertEquals(null, BackupCodec.restoredEffects(PlaybackEffects(speed = 1.2f), backup))
+    }
+
+    @Test
+    fun showSettingsAreRestoredOntoExistingShowsWithDefaultSettingsOnly() {
+        val backup = BackupPodcastSettings(effectsOverride = true, speed = 1.5f)
+        val restored = BackupCodec.restoredSettings(PodcastSettingsEntity(podcastId = 3), backup, 3)
+        assertEquals(1.5f, restored!!.speed)
+        assertEquals(3L, restored.podcastId)
+        assertTrue(restored.effectsOverride)
+        assertEquals(1.5f, BackupCodec.restoredSettings(null, backup, 3)!!.speed)
+        assertEquals(null, BackupCodec.restoredSettings(PodcastSettingsEntity(podcastId = 3, speed = 2f), backup, 3))
+        assertEquals(null, BackupCodec.restoredSettings(PodcastSettingsEntity(podcastId = 3), null, 3))
     }
 }
