@@ -61,7 +61,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -77,7 +76,6 @@ import ca.gibert.podcastplayer.playback.PlayerUiState
 import ca.gibert.podcastplayer.playback.SleepState
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.LocalContainer
-import ca.gibert.podcastplayer.ui.common.rememberArtworkColor
 import kotlinx.coroutines.flow.flowOf
 
 /** The episode the player is on (or last played), joined with its podcast. */
@@ -143,7 +141,6 @@ fun MiniPlayer(onExpand: () -> Unit) {
 private fun PlayPauseIcon(
     state: PlayerUiState,
     small: Boolean,
-    iconColor: Color = MaterialTheme.colorScheme.background,
     onClick: () -> Unit,
 ) {
     val size = if (small) 40.dp else 76.dp
@@ -152,8 +149,8 @@ private fun PlayPauseIcon(
             onClick = onClick,
             modifier = Modifier.size(size),
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = Color.White,
-                contentColor = iconColor,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
             ),
         ) {
             Icon(
@@ -162,7 +159,7 @@ private fun PlayPauseIcon(
                 modifier = Modifier.size(if (small) 24.dp else 44.dp),
             )
         }
-        if (state.isBuffering) CircularProgressIndicator(Modifier.size(size), color = Color.White, strokeWidth = 2.dp)
+        if (state.isBuffering) CircularProgressIndicator(Modifier.size(size), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
     }
 }
 
@@ -184,17 +181,17 @@ fun FullPlayer(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showEffects by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
-    val tint = rememberArtworkColor(item?.artworkUrl, MaterialTheme.colorScheme.surfaceContainerHigh)
 
     BackHandler(onBack = onCollapse)
 
-    // The overlay sits outside any Surface, so set the content colour explicitly;
-    // otherwise text and icons fall back to black.
-    CompositionLocalProvider(LocalContentColor provides Color.White) {
+    // The overlay sits outside any Surface, so set the content colour explicitly.
+    // The background stays plain (light or dark per the theme) rather than taking
+    // a tint from the artwork, which made it change colour with every episode.
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Column(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(tint, MaterialTheme.colorScheme.background)))
+                .background(MaterialTheme.colorScheme.background)
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
@@ -252,7 +249,7 @@ fun FullPlayer(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     SkipButton("${settings.skipBackSec}", back = true) { c.player.skipBack() }
-                    PlayPauseIcon(state, small = false, iconColor = tint) { c.player.togglePlayPause() }
+                    PlayPauseIcon(state, small = false) { c.player.togglePlayPause() }
                     SkipButton("${settings.skipForwardSec}", back = false) { c.player.skipForward() }
                 }
 
