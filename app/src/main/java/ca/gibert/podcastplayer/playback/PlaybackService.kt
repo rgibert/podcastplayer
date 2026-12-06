@@ -21,12 +21,14 @@ import androidx.media3.session.MediaSessionService
 import ca.gibert.podcastplayer.AppContainer
 import ca.gibert.podcastplayer.MainActivity
 import ca.gibert.podcastplayer.PodcastPlayerApp
+import ca.gibert.podcastplayer.data.db.DownloadStatus
 import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.PlaybackEffects
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import com.google.common.util.concurrent.ListenableFuture
 import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.guava.future
@@ -61,14 +64,23 @@ class PlaybackService : MediaSessionService() {
     private var tickJob: Job? = null
     private var endedHandledFor: Long? = null
 
+    /** Waits for the streaming episode's download, then swaps it in. */
+    private var handoffJob: Job? = null
+
+    /** Set while a stream is being swapped for its download, so the brief stop isn't saved as a pause. */
+    private var handingOff = false
+
+    private lateinit var startMonitor: PlaybackStartMonitor
+
     override fun onCreate() {
         super.onCreate()
         container = (application as PodcastPlayerApp).container
 
         val dataSourceFactory = DefaultDataSource.Factory(
             this,
-            OkHttpDataSource.Factory(container.httpClient).setUserAgent(container.userAgent),
+            OkHttpDataSource.Factory(container.streamClient).setUserAgent(container.userAgent),
         )
+        startMonitor = PlaybackStartMonitor(scope) { source, host -> onStall(source, host) }
         exo = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
@@ -118,6 +130,8 @@ class PlaybackService : MediaSessionService() {
         saveOutgoing()
         container.sleepTimer.detach()
         tickJob?.cancel()
+        handoffJob?.cancel()
+        startMonitor.cancel()
         enhancer?.release()
         session?.run {
             player.release()
@@ -185,22 +199,38 @@ class PlaybackService : MediaSessionService() {
             if (id != null) {
                 scope.launch { container.settings.update { it.copy(lastEpisodeId = id) } }
             }
+            watchForDownload(mediaItem)
+            if (exo.playWhenReady && mediaItem != null) beginStart(mediaItem) else startMonitor.cancel()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            when {
+                !playWhenReady -> startMonitor.cancel()
+                // Resuming an already-loaded episode starts at once; only time real loads.
+                exo.playbackState != Player.STATE_READY && !startMonitor.isActive ->
+                    exo.currentMediaItem?.let { beginStart(it) }
+            }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
+                handingOff = false
+                startMonitor.started()
                 startTicker()
             } else {
                 tickJob?.cancel()
-                saveCurrent(playing = false)
+                if (!handingOff) saveCurrent(playing = false)
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) handingOff = false
             if (playbackState == Player.STATE_ENDED) handleEnded()
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            handingOff = false
+            startMonitor.failed()
             // The UI shows the message (PlayerController); this side has the full cause chain.
             val status = generateSequence<Throwable>(error) { it.cause }.take(10)
                 .firstNotNullOfOrNull { (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode }
@@ -310,6 +340,78 @@ class PlaybackService : MediaSessionService() {
         exo.play()
     }
 
+    // ---- Stream, then switch to the download ----
+
+    /**
+     * When an episode starts streaming, downloads it alongside and swaps the
+     * finished file in at the same position, so the rest plays from disk.
+     */
+    private fun watchForDownload(item: MediaItem?) {
+        handoffJob?.cancel()
+        handoffJob = null
+        val id = item?.mediaId?.toLongOrNull() ?: return
+        if (!MediaItemFactory.isStream(item)) return
+        handoffJob = scope.launch {
+            try {
+                container.downloads.enqueue(listOf(id))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Streaming carries on without a download.
+                ErrorReports.handled(e, "stream_download", url = item.localConfiguration?.uri?.toString())
+                return@launch
+            }
+            container.db.downloadDao().observe(id)
+                .first { it != null && it.status == DownloadStatus.DONE && it.localPath != null }
+            switchToDownload(id)
+        }
+    }
+
+    private suspend fun switchToDownload(episodeId: Long) {
+        val local = container.mediaItems.buildLocal(episodeId) ?: return
+        val current = exo.currentMediaItem
+        // Moved on, already local, or finished while downloading.
+        if (current?.mediaId != episodeId.toString() || !MediaItemFactory.isStream(current)) return
+        if (exo.playbackState == Player.STATE_ENDED || endedHandledFor == episodeId) return
+
+        val position = exo.currentPosition
+        // Keep the position safe without marking played or syncing a "stop".
+        save(episodeId, position, exo.duration, playing = true)
+        Sentry.addBreadcrumb("Switching episode from stream to download", "playback")
+        handingOff = true
+        // Straight to ExoPlayer: same episode, so skip the outgoing-episode hook.
+        // playWhenReady is untouched, so a paused episode stays paused. A stream that
+        // had failed recovers here too.
+        exo.setMediaItem(local, position)
+        exo.prepare()
+    }
+
+    private fun beginStart(item: MediaItem) {
+        startMonitor.begin(
+            name = if (handingOff) PlaybackStartMonitor.HANDOFF else PlaybackStartMonitor.START,
+            source = if (MediaItemFactory.isStream(item)) "stream" else "download",
+            host = ErrorReports.hostOf(item.localConfiguration?.uri?.toString()),
+        )
+    }
+
+    /** Asked to play, but nothing started and no error came: tell the user and Sentry. */
+    private fun onStall(source: String, host: String?) {
+        ErrorReports.handled(
+            PlaybackStallException(
+                "Playback didn't start within ${PlaybackStartMonitor.STALL_TIMEOUT_MS / 1000} s " +
+                    "(state ${exo.playbackState}, loading ${exo.isLoading})",
+            ),
+            "playback",
+            network = false,
+            tags = buildMap {
+                put("source", source)
+                put("stall", "true")
+                host?.let { put("host", it) }
+            },
+        )
+        container.player.showError(PlaybackErrors.STALLED)
+    }
+
     // ---- Session callback ----
 
     private inner class SessionCallback : MediaSession.Callback {
@@ -320,7 +422,13 @@ class PlaybackService : MediaSessionService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
             mediaItems.mapNotNull { item ->
-                item.mediaId.toLongOrNull()?.let { container.mediaItems.build(it) }
+                val built = item.mediaId.toLongOrNull()?.let { container.mediaItems.build(it) }
+                if (built == null) {
+                    // Otherwise the play request silently does nothing.
+                    ErrorReports.handled(IllegalStateException("No playable episode for media id"), "playback")
+                    container.player.showError(PlaybackErrors.NOT_FOUND)
+                }
+                built
             }.toMutableList()
         }
 
