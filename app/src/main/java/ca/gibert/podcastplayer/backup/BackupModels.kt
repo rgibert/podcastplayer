@@ -59,6 +59,8 @@ data class BackupPodcastSettings(
     val notifyNewEpisodes: Boolean = true,
     val episodeSort: EpisodeSort = EpisodeSort.NEWEST_FIRST,
     val showArchived: Boolean = false,
+    /** Auto-archive title regex; null (omitted) when off. */
+    val autoArchiveRegex: String? = null,
 ) {
     fun toEntity(podcastId: Long): PodcastSettingsEntity {
         val defaults = PodcastSettingsEntity(podcastId = podcastId)
@@ -75,6 +77,7 @@ data class BackupPodcastSettings(
             notifyNewEpisodes = notifyNewEpisodes,
             episodeSort = episodeSort,
             showArchived = showArchived,
+            autoArchiveRegex = autoArchiveRegex?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -91,6 +94,7 @@ data class BackupPodcastSettings(
             notifyNewEpisodes = s.notifyNewEpisodes,
             episodeSort = s.episodeSort,
             showArchived = s.showArchived,
+            autoArchiveRegex = s.autoArchiveRegex?.takeIf { it.isNotBlank() },
         )
     }
 }

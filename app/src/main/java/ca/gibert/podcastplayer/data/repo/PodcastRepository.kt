@@ -176,12 +176,17 @@ class PodcastRepository(
                     seasonNumber = e.seasonNumber,
                 )
             }
-            val inserted = episodes.insertAll(fresh.map { it.toEntity(podcast.id, now) })
+            val rule = AutoArchive.compile(podcasts.getSettings(podcast.id)?.autoArchiveRegex)
+            val freshEntities = fresh.map { e ->
+                e.toEntity(podcast.id, now).let { if (AutoArchive.matches(rule, it.title)) it.copy(archived = true) else it }
+            }
+            val inserted = episodes.insertAll(freshEntities)
             val previousLatest = podcast.latestEpisodeAt ?: 0L
             // Only episodes newer than what we'd already seen count as "new";
-            // back-catalogue additions are stored quietly.
-            val newIds = fresh.zip(inserted)
-                .filter { (e, rowId) -> rowId > 0 && (e.pubDate ?: now) > previousLatest }
+            // back-catalogue additions are stored quietly. Auto-archived episodes are
+            // never "new", so they aren't notified, queued or downloaded.
+            val newIds = freshEntities.zip(inserted)
+                .filter { (e, rowId) -> rowId > 0 && !e.archived && e.pubDate > previousLatest }
                 .map { it.second }
 
             podcasts.update(
@@ -330,6 +335,19 @@ class PodcastRepository(
     }
 
     suspend fun unarchive(ids: List<Long>) = episodes.setArchived(ids, false)
+
+    /** Ids of [podcastId]'s unarchived episodes whose title matches [pattern] (none if it's blank or invalid). */
+    suspend fun unarchivedMatching(podcastId: Long, pattern: String?): List<Long> {
+        val rule = AutoArchive.compile(pattern) ?: return emptyList()
+        return episodes.unarchivedForPodcast(podcastId).filter { AutoArchive.matches(rule, it.title) }.map { it.id }
+    }
+
+    /** Archives [podcastId]'s existing episodes that match [pattern]. Returns how many were archived. */
+    suspend fun archiveMatching(podcastId: Long, pattern: String?): Int {
+        val ids = unarchivedMatching(podcastId, pattern)
+        if (ids.isNotEmpty()) archive(ids)
+        return ids.size
+    }
 
     // ---- Helpers ----
 

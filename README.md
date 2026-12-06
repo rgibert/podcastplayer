@@ -22,6 +22,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 - **Sleep timer:** presets or end of episode, with a 10 s fade-out and shake to add 5 min.
 - **Show notes:** links are clickable and `hh:mm:ss` timestamps seek the player.
 - **Episode lists:** swipe actions, and long-press for multi-select.
+- **Auto-archive:** per podcast, new episodes whose title matches a regular expression (case-insensitive) are archived on arrival and skip notifications, Up Next and auto-download. The editor previews matches and can archive existing ones too.
 - **Theme:** dark-first, with light and follow-system options. Player and podcast headers take their tint from the artwork.
 - **Sentry:** error and performance monitoring, with two separate opt-out toggles in Profile → Privacy.
 
