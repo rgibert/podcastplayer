@@ -54,9 +54,20 @@ class PodcastPlayerApp : Application(), Configuration.Provider {
 
         // Pick up changes made on other devices since the app was last open.
         if (container.syncPrefs.isSyncEnabled) SyncWorker.enqueue(this)
+        // Restart queued downloads (moving any left in the per-episode jobs of earlier builds).
+        container.appScope.launch {
+            try {
+                container.downloads.resumeQueued()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "download", tags = mapOf("part" to "resume"))
+            }
+        }
         // Catch up on ad checks that should have run but didn't.
         container.appScope.launch {
             try {
+                container.adSkipRepository.migrateLegacyWork()
                 container.adSkipRepository.checkAllDownloaded()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

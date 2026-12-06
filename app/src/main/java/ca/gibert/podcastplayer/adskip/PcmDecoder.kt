@@ -12,13 +12,35 @@ import kotlin.coroutines.cancellation.CancellationException
 object PcmDecoder {
     private const val TIMEOUT_US = 10_000L
 
+    /** How often [fingerprint] hands out a resume point. */
+    private const val CHECKPOINT_INTERVAL_NS = 20_000_000_000L
+
+    /**
+     * Audio decoded again before the resume point: enough for the first frame (256 ms) and the
+     * one before it, plus slack for seeking to the nearest sync frame.
+     */
+    private const val PREROLL_MS = 1_000L
+
     /**
      * Returns the file's [Fingerprinter] hashes. [isStopped] is polled so a cancelled worker
      * stops promptly; [onProgress] gets the fraction of the file read so far (0..1).
      * Throws [IOException] for files the platform can't decode.
+     *
+     * Resumable: [onCheckpoint] gets the hashes so far every 20 seconds or so and once more when
+     * stopped (just before the [CancellationException]). Passing them back as [resume] carries on
+     * from there instead of decoding the whole file again.
      */
-    fun fingerprint(path: String, isStopped: () -> Boolean, onProgress: (Float) -> Unit = {}): IntArray {
-        val fingerprinter = Fingerprinter()
+    suspend fun fingerprint(
+        path: String,
+        isStopped: () -> Boolean,
+        onProgress: (Float) -> Unit = {},
+        resume: IntArray? = null,
+        onCheckpoint: suspend (IntArray) -> Unit = {},
+    ): IntArray {
+        val resumeFrom = resume?.size ?: 0
+        val fingerprinter = Fingerprinter(resume?.takeIf { it.isNotEmpty() })
+        var aligned = resumeFrom == 0
+        var lastCheckpoint = System.nanoTime()
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -33,6 +55,10 @@ object PcmDecoder {
             codec = decoder
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
+            if (resumeFrom > 0) {
+                val fromMs = Fingerprinter.timeMs(resumeFrom) - PREROLL_MS
+                if (fromMs > 0) extractor.seekTo(fromMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
 
             val durationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
                 inputFormat.getLong(MediaFormat.KEY_DURATION)
@@ -48,7 +74,15 @@ object PcmDecoder {
             var inputDone = false
 
             while (true) {
-                if (isStopped()) throw CancellationException("Analysis stopped")
+                if (isStopped()) {
+                    onCheckpoint(fingerprinter.snapshot())
+                    throw CancellationException("Analysis stopped")
+                }
+                val now = System.nanoTime()
+                if (now - lastCheckpoint > CHECKPOINT_INTERVAL_NS) {
+                    lastCheckpoint = now
+                    onCheckpoint(fingerprinter.snapshot())
+                }
                 if (!inputDone) {
                     val inIndex = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (inIndex >= 0) {
@@ -78,6 +112,11 @@ object PcmDecoder {
                 } else if (outIndex >= 0) {
                     val out = decoder.getOutputBuffer(outIndex)
                     if (out != null && info.size > 0 && channels > 0) {
+                        if (!aligned) {
+                            // First audio after seeking back: say which hash it starts at.
+                            aligned = true
+                            fingerprinter.startAt(Fingerprinter.firstIndexFrom(info.presentationTimeUs / 1000))
+                        }
                         out.position(info.offset)
                         out.limit(info.offset + info.size)
                         out.order(ByteOrder.nativeOrder())

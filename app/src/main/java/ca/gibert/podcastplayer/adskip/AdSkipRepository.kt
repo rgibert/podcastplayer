@@ -2,10 +2,10 @@ package ca.gibert.podcastplayer.adskip
 
 import android.content.Context
 import androidx.room.withTransaction
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
 import ca.gibert.podcastplayer.data.HttpStatusException
 import ca.gibert.podcastplayer.data.db.AdCatalogEntity
+import ca.gibert.podcastplayer.data.db.AdCheckEntity
+import ca.gibert.podcastplayer.data.db.AdCheckState
 import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.db.DownloadedAdStatus
@@ -14,20 +14,25 @@ import ca.gibert.podcastplayer.data.db.EpisodeSegmentEntity
 import ca.gibert.podcastplayer.data.db.SegmentSource
 import ca.gibert.podcastplayer.data.db.resolve
 import ca.gibert.podcastplayer.data.settings.SettingsStore
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import io.sentry.Sentry
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Finds and stores the ad segments of episodes:
@@ -43,6 +48,9 @@ class AdSkipRepository(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val dao = db.adSkipDao()
+
+    /** For checks started from the UI, which must not block the main thread. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun segments(episodeId: Long): Flow<List<EpisodeSegmentEntity>> = dao.observeSegments(episodeId)
 
@@ -78,27 +86,69 @@ class AdSkipRepository(
     /** Whether the episode's audio has been fingerprinted and compared with other episodes. */
     fun analyzed(episodeId: Long): Flow<Boolean> = dao.observeHasFingerprint(episodeId, Fingerprinter.VERSION)
 
-    /** The latest analysis of the episode (queued, running, failed or done), if any is known. */
+    /** The episode's check, while it waits, runs or has failed; null when there is none (or it is done). */
     fun analysis(episodeId: Long): Flow<AnalysisStatus?> =
-        WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWorkFlow(AdAnalysisWorker.workName(episodeId))
-            .map { infos -> infos.lastOrNull()?.let(AnalysisStatus::from) }
+        dao.observeCheck(episodeId).map { it?.let { c -> AnalysisStatus.of(c.state, c.progress, c.error) } }
 
-    /** Every analysis WorkManager still knows about (finished ones are kept for about a day). */
+    /** Every waiting, running and failed check, in display order, from a single query. */
     fun analyses(): Flow<List<AnalysisJob>> =
-        WorkManager.getInstance(context)
-            .getWorkInfosByTagFlow(AdAnalysisWorker.TAG)
-            .map { infos ->
-                infos.mapNotNull { info ->
-                    val id = AdAnalysisWorker.episodeIdOf(info) ?: return@mapNotNull null
-                    val item = db.episodeDao().getWithPodcast(id) ?: return@mapNotNull null
-                    val ads = dao.segments(id).count { !it.rejected }
-                    AnalysisJob(id, item.episode.title, item.podcast.title, AnalysisStatus.from(info), ads)
-                }.sortedBy { it.status.state.ordinal }
+        dao.observeCheckJobs().map { jobs ->
+            jobs.map {
+                AnalysisJob(it.episodeId, it.episodeTitle, it.podcastTitle, AnalysisStatus.of(it.state, it.progress, it.error), it.ads)
             }
+        }
 
-    /** Checks one downloaded episode now, even if the podcast's ad skipping is off. */
-    fun check(episodeId: Long) = AdAnalysisWorker.enqueue(context, episodeId, force = true)
+    /**
+     * Checks one downloaded episode, even if the podcast's ad skipping is off. Goes ahead of
+     * automatic checks, interrupting a running one (which resumes afterwards).
+     */
+    fun check(episodeId: Long) {
+        scope.launch { request(episodeId, manual = true) }
+    }
+
+    /**
+     * Queues a check. An episode already waiting or running stays where it is, except that a
+     * [manual] request moves an automatic one to the front. A failed check is only retried
+     * manually, so an undecodable file isn't tried again on every start.
+     */
+    suspend fun request(episodeId: Long, manual: Boolean) {
+        val queued = db.withTransaction {
+            val existing = dao.check(episodeId)
+            when {
+                existing == null || (manual && existing.state == AdCheckState.FAILED) -> {
+                    dao.upsertCheck(
+                        AdCheckEntity(episodeId, AdCheckState.WAITING, manual = manual, requestedAt = clock()),
+                    )
+                    true
+                }
+                manual && !existing.manual && existing.state != AdCheckState.FAILED -> {
+                    // A field update, so a running check's partial fingerprint isn't overwritten.
+                    dao.setCheckManual(episodeId)
+                    true
+                }
+                else -> false
+            }
+        }
+        if (queued) {
+            clearCancelled(episodeId)
+            AdAnalysisWorker.kick(context)
+        }
+    }
+
+    /** Drops an episode's check; a running one stops at its next progress update. */
+    suspend fun cancelCheck(episodeId: Long) {
+        cancelled += episodeId
+        dao.deleteCheck(episodeId)
+    }
+
+    /** Checks cancelled while running, so the runner can stop them; only meaningful in this process. */
+    private val cancelled: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+    internal fun isCancelled(episodeId: Long) = episodeId in cancelled
+
+    internal fun clearCancelled(episodeId: Long) {
+        cancelled -= episodeId
+    }
 
     /** Every downloaded episode with its check state. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -112,35 +162,45 @@ class AdSkipRepository(
 
     /**
      * Catch-up: queues every unchecked download of the podcasts that skip ads. Run at app start,
-     * after each feed refresh and when skipping is turned on. Already-queued checks are left as
-     * they are; ones that failed are left to their Retry button until WorkManager forgets them
-     * (about a day), so an undecodable file isn't retried on every start.
+     * after each feed refresh and when skipping is turned on. Episodes already in the queue are
+     * left as they are, failed ones included (they wait for their Retry button).
      */
     suspend fun checkAllDownloaded(): CheckAllResult {
         val podcasts = dao.adSkippingPodcasts(settings.current().adSkipMode.name)
-        val workManager = WorkManager.getInstance(context)
         var queued = 0
         for (podcastId in podcasts) {
-            for (id in dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE)) {
-                val last = workManager.getWorkInfosForUniqueWorkFlow(AdAnalysisWorker.workName(id)).first().lastOrNull()
-                if (last?.state == WorkInfo.State.FAILED) continue
-                AdAnalysisWorker.enqueue(context, id)
-                queued++
-            }
+            queued += queueAutomatic(dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE))
         }
+        // Also starts the runner for checks left from before (say, interrupted ones).
+        AdAnalysisWorker.kick(context)
         return CheckAllResult(queued, podcasts.size)
     }
 
     /** Called after a podcast's setting changes; analyses its existing downloads if skipping is now on. */
     suspend fun onModeChanged(podcastId: Long) {
         if (modeForPodcast(podcastId) == AdSkipMode.OFF) return
-        dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE)
-            .forEach { AdAnalysisWorker.enqueue(context, it) }
+        if (queueAutomatic(dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE)) > 0) {
+            AdAnalysisWorker.kick(context)
+        }
     }
 
     /** Called when an episode finishes downloading. */
     suspend fun onDownloaded(episodeId: Long) {
-        if (modeFor(episodeId) != AdSkipMode.OFF) AdAnalysisWorker.enqueue(context, episodeId)
+        if (modeFor(episodeId) != AdSkipMode.OFF) request(episodeId, manual = false)
+    }
+
+    /** At app start: replaces the per-episode jobs of earlier builds with the queue. */
+    fun migrateLegacyWork() = AdAnalysisWorker.cancelLegacy(context)
+
+    /** Adds automatic checks for [episodeIds] not already queued; returns how many were added. */
+    private suspend fun queueAutomatic(episodeIds: List<Long>): Int {
+        if (episodeIds.isEmpty()) return 0
+        val now = clock()
+        val rows = episodeIds.mapIndexed { i, id ->
+            // Keeps the given order (newest first) among checks queued together.
+            AdCheckEntity(id, AdCheckState.WAITING, manual = false, requestedAt = now + i)
+        }
+        return dao.insertChecks(rows).count { it != -1L }
     }
 
     // ---- Chapters ----
@@ -217,7 +277,7 @@ class AdSkipRepository(
         } else {
             val path = item.download?.takeIf { item.isDownloaded }?.localPath ?: return false
             if (!File(path).exists()) return false
-            val fresh = withContext(Dispatchers.Default) { PcmDecoder.fingerprint(path, isStopped, onProgress) }
+            val fresh = fingerprint(episodeId, File(path), isStopped, onProgress)
             dao.upsertFingerprint(
                 EpisodeFingerprintEntity(
                     episodeId = episodeId,
@@ -230,6 +290,7 @@ class AdSkipRepository(
             fresh
         }
         onProgress(1f)
+        dao.saveCheckPartial(episodeId, null, null)
         if (hashes.size < MIN_FRAMES) return true
         val now = clock()
         val mine = mutableListOf<Span>()
@@ -283,6 +344,30 @@ class AdSkipRepository(
         dao.pruneCatalog(Fingerprinter.VERSION, now - CATALOG_EXPIRY_MS)
         dao.capCatalog(CATALOG_MAX_ENTRIES)
         return true
+    }
+
+    /**
+     * Decodes and fingerprints the file, resuming from the check's saved partial fingerprint when
+     * it was made from this same file, and saving a new one as it goes.
+     */
+    private suspend fun fingerprint(
+        episodeId: Long,
+        file: File,
+        isStopped: () -> Boolean,
+        onProgress: (Float) -> Unit,
+    ): IntArray {
+        val size = file.length()
+        val resume = dao.check(episodeId)
+            ?.takeIf { it.partialFileSize == size }
+            ?.partialHashes
+            ?.let(Fingerprinter::fromBytes)
+        if (resume != null) Sentry.addBreadcrumb("Ad check resumes at hash ${resume.size}")
+        return withContext(Dispatchers.Default) {
+            PcmDecoder.fingerprint(file.path, isStopped, onProgress, resume) { partial ->
+                // Also runs while the worker is being stopped: that's when it matters most.
+                withContext(NonCancellable) { dao.saveCheckPartial(episodeId, Fingerprinter.toBytes(partial), size) }
+            }
+        }
     }
 
     // ---- Ad catalog ----
@@ -532,19 +617,10 @@ data class AnalysisStatus(val state: State, val progress: Float? = null, val err
     enum class State { RUNNING, WAITING, FAILED, DONE }
 
     companion object {
-        fun from(info: WorkInfo): AnalysisStatus = when (info.state) {
-            WorkInfo.State.RUNNING -> {
-                val p = info.progress.getFloat(AdAnalysisWorker.KEY_PROGRESS, -1f)
-                // -1: started but waiting for another episode's analysis to finish.
-                if (p < 0f) AnalysisStatus(State.WAITING) else AnalysisStatus(State.RUNNING, p)
-            }
-            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> AnalysisStatus(State.WAITING)
-            WorkInfo.State.FAILED -> AnalysisStatus(
-                State.FAILED,
-                error = info.outputData.getString(AdAnalysisWorker.KEY_ERROR) ?: "Analysis failed",
-            )
-            WorkInfo.State.CANCELLED -> AnalysisStatus(State.FAILED, error = "Cancelled")
-            WorkInfo.State.SUCCEEDED -> AnalysisStatus(State.DONE)
+        fun of(state: AdCheckState, progress: Float, error: String?): AnalysisStatus = when (state) {
+            AdCheckState.RUNNING -> AnalysisStatus(State.RUNNING, progress)
+            AdCheckState.WAITING -> AnalysisStatus(State.WAITING, progress.takeIf { it > 0f })
+            AdCheckState.FAILED -> AnalysisStatus(State.FAILED, error = error ?: "Analysis failed")
         }
     }
 }

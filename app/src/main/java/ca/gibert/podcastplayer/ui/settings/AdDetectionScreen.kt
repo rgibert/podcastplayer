@@ -50,7 +50,7 @@ fun AdDetectionScreen(onBack: () -> Unit, onOpenEpisode: (Long) -> Unit) {
     var confirmClear by remember { mutableStateOf(false) }
     // Podcasts whose checked episodes are shown; all collapsed at first.
     var expanded by rememberSaveable { mutableStateOf(longArrayOf()) }
-    // Finished checks are shown from the database below; WorkManager only keeps them for a day.
+    // Finished checks leave the queue; they're shown from the downloads list below.
     val jobs = allJobs.filter { it.status.state != AnalysisStatus.State.DONE }
     val busy = allJobs.filter { it.status.state == AnalysisStatus.State.RUNNING || it.status.state == AnalysisStatus.State.WAITING }
         .map { it.episodeId }.toSet()
@@ -82,7 +82,8 @@ fun AdDetectionScreen(onBack: () -> Unit, onOpenEpisode: (Long) -> Unit) {
                     Text(
                         "Downloads of podcasts with Skip ads on are checked automatically, including any missed " +
                             "earlier (at app start and after each refresh). Checks run one at a time and wait while " +
-                            "the battery is low. Use Check below to check an episode yourself.",
+                            "the battery is low. Use Check below to check an episode yourself: your checks go " +
+                            "first, and an interrupted check picks up where it left off.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

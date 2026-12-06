@@ -13,12 +13,11 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.work.WorkManager
 import ca.gibert.podcastplayer.MainActivity
 import ca.gibert.podcastplayer.R
+import ca.gibert.podcastplayer.adskip.AdCheckCancelReceiver
 import ca.gibert.podcastplayer.download.DownloadCancelReceiver
 import ca.gibert.podcastplayer.download.Downloads
-import java.util.UUID
 
 data class NewEpisodeNotice(val episodeId: Long, val podcastTitle: String, val episodeTitle: String)
 
@@ -38,8 +37,13 @@ class Notifier(private val context: Context) {
     }
 
     /** Ongoing notification while an episode is checked for ads; [progress] is 0..1 or null when unknown. */
-    fun adDetectionProgress(title: String, progress: Float?, workId: UUID): Notification {
-        val cancel = WorkManager.getInstance(context).createCancelPendingIntent(workId)
+    fun adDetectionProgress(title: String, progress: Float?, episodeId: Long): Notification {
+        val cancel = PendingIntent.getBroadcast(
+            context,
+            (episodeId % Int.MAX_VALUE).toInt(),
+            Intent(context, AdCheckCancelReceiver::class.java).putExtra(AdCheckCancelReceiver.KEY_EPISODE_ID, episodeId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val builder = NotificationCompat.Builder(context, CHANNEL_AD_DETECTION)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)

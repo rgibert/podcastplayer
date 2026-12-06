@@ -25,8 +25,9 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         EpisodeSegmentEntity::class,
         EpisodeFingerprintEntity::class,
         AdCatalogEntity::class,
+        AdCheckEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -139,6 +140,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v10: queue of ad checks, with partial fingerprints so interrupted checks resume; the
+         * order downloads were queued in, for the download runners.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `ad_checks` (" +
+                        "`episodeId` INTEGER NOT NULL, `state` TEXT NOT NULL, `manual` INTEGER NOT NULL, " +
+                        "`requestedAt` INTEGER NOT NULL, `progress` REAL NOT NULL, `error` TEXT, " +
+                        "`partialHashes` BLOB, `partialFileSize` INTEGER, PRIMARY KEY(`episodeId`), " +
+                        "FOREIGN KEY(`episodeId`) REFERENCES `episodes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                addColumnIfMissing(db, "downloads", "queuedAt", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /** Columns from main's v6 and v7, for test databases of the ad-skip branch that skipped them. */
         private fun ensureMainColumns(db: SupportSQLiteDatabase) {
             addColumnIfMissing(db, "episodes", "episodeNumber", "INTEGER")
@@ -183,7 +201,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(
