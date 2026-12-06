@@ -127,4 +127,26 @@ class BackupCodecTest {
         assertEquals(null, BackupCodec.restoredSettings(PodcastSettingsEntity(podcastId = 3, speed = 2f), backup, 3))
         assertEquals(null, BackupCodec.restoredSettings(PodcastSettingsEntity(podcastId = 3), null, 3))
     }
+
+    @Test
+    fun showEffectsAreOnlyBackedUpWhenOverridden() {
+        val off = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, speed = 1.7f, trimSilence = true))
+        assertEquals(null, off.speed)
+        assertEquals(null, off.trimSilence)
+        assertEquals(null, off.volumeBoost)
+        assertFalse(BackupCodec.encode(BackupFile(subscriptions = listOf(BackupPodcast("u", settings = off)))).contains("\"speed\""))
+        assertEquals(PodcastSettingsEntity(podcastId = 3), off.toEntity(3))
+
+        val on = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, effectsOverride = true, speed = 1.7f))
+        assertEquals(1.7f, on.speed)
+        assertEquals(1.7f, on.toEntity(3).speed)
+    }
+
+    @Test
+    fun olderFilesWithEffectsButNoOverrideRestoreDefaults() {
+        val file = BackupCodec.decode(
+            """{"formatVersion":1,"subscriptions":[{"feedUrl":"u","settings":{"effectsOverride":false,"speed":2.0,"trimSilence":true}}]}""",
+        )
+        assertEquals(PodcastSettingsEntity(podcastId = 1), file.subscriptions[0].settings!!.toEntity(1))
+    }
 }

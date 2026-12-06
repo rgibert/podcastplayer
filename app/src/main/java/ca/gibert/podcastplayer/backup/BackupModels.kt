@@ -48,9 +48,10 @@ data class BackupPodcast(
 @Serializable
 data class BackupPodcastSettings(
     val effectsOverride: Boolean = false,
-    val speed: Float = 1.0f,
-    val trimSilence: Boolean = false,
-    val volumeBoost: Boolean = false,
+    /** The override effects: only written when [effectsOverride] is on, otherwise null (omitted). */
+    val speed: Float? = null,
+    val trimSilence: Boolean? = null,
+    val volumeBoost: Boolean? = null,
     val skipIntroSec: Int = 0,
     val skipOutroSec: Int = 0,
     val autoDownload: Boolean = false,
@@ -59,27 +60,30 @@ data class BackupPodcastSettings(
     val episodeSort: EpisodeSort = EpisodeSort.NEWEST_FIRST,
     val showArchived: Boolean = false,
 ) {
-    fun toEntity(podcastId: Long) = PodcastSettingsEntity(
-        podcastId = podcastId,
-        effectsOverride = effectsOverride,
-        speed = speed,
-        trimSilence = trimSilence,
-        volumeBoost = volumeBoost,
-        skipIntroSec = skipIntroSec,
-        skipOutroSec = skipOutroSec,
-        autoDownload = autoDownload,
-        autoAddToQueue = autoAddToQueue,
-        notifyNewEpisodes = notifyNewEpisodes,
-        episodeSort = episodeSort,
-        showArchived = showArchived,
-    )
+    fun toEntity(podcastId: Long): PodcastSettingsEntity {
+        val defaults = PodcastSettingsEntity(podcastId = podcastId)
+        return PodcastSettingsEntity(
+            podcastId = podcastId,
+            effectsOverride = effectsOverride,
+            speed = speed?.takeIf { effectsOverride } ?: defaults.speed,
+            trimSilence = trimSilence?.takeIf { effectsOverride } ?: defaults.trimSilence,
+            volumeBoost = volumeBoost?.takeIf { effectsOverride } ?: defaults.volumeBoost,
+            skipIntroSec = skipIntroSec,
+            skipOutroSec = skipOutroSec,
+            autoDownload = autoDownload,
+            autoAddToQueue = autoAddToQueue,
+            notifyNewEpisodes = notifyNewEpisodes,
+            episodeSort = episodeSort,
+            showArchived = showArchived,
+        )
+    }
 
     companion object {
         fun from(s: PodcastSettingsEntity) = BackupPodcastSettings(
             effectsOverride = s.effectsOverride,
-            speed = s.speed,
-            trimSilence = s.trimSilence,
-            volumeBoost = s.volumeBoost,
+            speed = s.speed.takeIf { s.effectsOverride },
+            trimSilence = s.trimSilence.takeIf { s.effectsOverride },
+            volumeBoost = s.volumeBoost.takeIf { s.effectsOverride },
             skipIntroSec = s.skipIntroSec,
             skipOutroSec = s.skipOutroSec,
             autoDownload = s.autoDownload,
