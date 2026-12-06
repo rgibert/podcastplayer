@@ -256,15 +256,15 @@ private fun BoxWithArtwork(p: PodcastWithCounts) {
 internal val LibraryGridSize.minTile: Dp
     get() = when (this) {
         LibraryGridSize.SMALL -> 72.dp
-        LibraryGridSize.MEDIUM -> 104.dp
-        LibraryGridSize.LARGE -> 150.dp
+        LibraryGridSize.MEDIUM -> 88.dp
+        LibraryGridSize.LARGE -> 104.dp
     }
 
 internal val LibraryGridSize.spacing: Dp
     get() = when (this) {
         LibraryGridSize.SMALL -> 6.dp
-        LibraryGridSize.MEDIUM -> 10.dp
-        LibraryGridSize.LARGE -> 12.dp
+        LibraryGridSize.MEDIUM -> 8.dp
+        LibraryGridSize.LARGE -> 10.dp
     }
 
 val LibraryGridSize.label: String
