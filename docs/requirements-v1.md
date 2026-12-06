@@ -44,7 +44,8 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 - **AC:** Searching "hardcore history" returns the show within 2 s on a normal connection. Importing a 100-feed OPML completes in the background with progress shown.
 
 ### 3.2 Library
-- **FR-7** Podcasts tab: grid of subscribed shows, with an unplayed-count badge. Sort by name, date added, or latest episode.
+- **FR-7** Podcasts tab: grid of subscribed shows, with an unplayed-count badge. Sort by name, date added, latest episode, or a custom order.
+- **FR-7a** Hold a tile (show or folder) and drag it to reorder the grid; shows inside a folder reorder the same way on the folder's page. Dropping saves a custom order and, if another sort was selected, switches the library to "Custom" while keeping everything else where it was. Shows and folders added later appear first until moved. Moving a show into or out of a folder puts it first at its new level. With TalkBack, each tile offers "Move earlier" / "Move later" actions.
 - **FR-8** Podcast detail: header with artwork-tinted background, description, settings cog, episode list. Archived episodes are hidden by default; a "Show/Hide archived" toggle (under the header and in the overflow menu) reveals them, remembered per podcast.
 - **FR-9** Episode states: unplayed, in progress (progress bar), played, archived.
 - **FR-10** Episode actions: play, add to Up Next (top or bottom), download or delete download, mark played/unplayed, archive. Long-press for multi-select.
@@ -53,7 +54,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 - **FR-13** "New Releases" view: unplayed, unarchived episodes from the last 14 days across all shows.
 - **FR-14** "In Progress" and "Downloads" views.
 - **FR-14a** Folders group podcasts in the Podcasts grid. A folder has a name and one of 10 colours, and each podcast is in at most one folder. Folder tiles show a 2×2 mosaic of the first shows inside, the name, and the summed unplayed count. Shows in a folder appear only inside it.
-- **FR-14b** Folders sort alongside shows with the library's sort order: by name, by when the folder was created, or by the newest episode of any show inside. Shows inside a folder use the same order.
+- **FR-14b** Folders sort alongside shows with the library's sort order: by name, by when the folder was created, by the newest episode of any show inside, or by the custom order. Shows inside a folder use the same order.
 - **FR-14c** Create a folder from the Podcasts tab (name, colour, pick shows). A folder's page lists its shows and offers edit (rename, recolour, add/remove shows) and delete with confirmation. Deleting a folder keeps its shows subscribed and returns them to the top level. Empty folders are kept.
 - **FR-14d** "Move to folder…" in the podcast page's overflow menu: choose a folder, "No folder", or create a new folder with the show already ticked.
 
@@ -142,6 +143,8 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 **Folder** (DB v3): id, name, color (palette index), createdAt
 
 **PodcastFolder** (DB v3): podcastId (PK/FK → podcasts, cascade), folderId (FK → folders, cascade, indexed)
+
+**LibraryOrder** (DB v5): itemKey (PK: `p<podcastId>` or `f<folderId>`), position (within its level: top of the library, or inside one folder)
 
 Unique index on (podcastId, guid). Global settings live in DataStore. Sentry toggles live in SharedPreferences, because they are read synchronously at startup.
 

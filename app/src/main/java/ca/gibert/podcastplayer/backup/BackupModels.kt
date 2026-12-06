@@ -3,8 +3,11 @@ package ca.gibert.podcastplayer.backup
 import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.db.EpisodeSort
+import ca.gibert.podcastplayer.data.db.LibraryOrderEntity
 import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
+import ca.gibert.podcastplayer.data.repo.Library
+import ca.gibert.podcastplayer.data.settings.LibrarySort
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -22,6 +25,8 @@ data class BackupFile(
     val folders: List<BackupFolder> = emptyList(),
     val episodes: List<BackupEpisode> = emptyList(),
     val upNext: List<BackupEpisodeRef> = emptyList(),
+    /** Podcasts grid sort and custom order. Absent from files made before drag to reorder. */
+    val library: BackupLibrary? = null,
 ) {
     companion object {
         const val FORMAT_VERSION = 1
@@ -89,6 +94,20 @@ data class BackupFolder(
     val feedUrls: List<String> = emptyList(),
 )
 
+/**
+ * The Podcasts grid's sort, and its custom (drag to reorder) order. Positions are within a
+ * level: a show's is among the shows of its folder (see [BackupFolder.feedUrls]) or, when it
+ * isn't in one, among the top-level tiles, like each folder's.
+ */
+@Serializable
+data class BackupLibrary(
+    val sort: LibrarySort? = null,
+    /** Position by feed URL. */
+    val podcastOrder: Map<String, Int> = emptyMap(),
+    /** Position by folder name (folders are matched by name on restore). */
+    val folderOrder: Map<String, Int> = emptyMap(),
+)
+
 @Serializable
 data class BackupEpisodeRef(
     val feedUrl: String,
@@ -142,6 +161,23 @@ object BackupCodec {
             "This backup was made by a newer version of Podcast Player"
         }
         return file
+    }
+
+    /**
+     * The custom-order rows to restore from [library], given the ids of the podcasts (by feed
+     * URL) and folders (by lower-cased name) that now exist. Unknown ones are skipped.
+     */
+    fun restoredOrder(
+        library: BackupLibrary,
+        podcastIds: Map<String, Long>,
+        folderIdsByName: Map<String, Long>,
+    ): List<LibraryOrderEntity> = buildList {
+        library.podcastOrder.forEach { (feedUrl, pos) ->
+            podcastIds[feedUrl]?.let { add(LibraryOrderEntity(Library.podcastKey(it), pos)) }
+        }
+        library.folderOrder.forEach { (name, pos) ->
+            folderIdsByName[name.lowercase()]?.let { add(LibraryOrderEntity(Library.folderKey(it), pos)) }
+        }
     }
 
     /**

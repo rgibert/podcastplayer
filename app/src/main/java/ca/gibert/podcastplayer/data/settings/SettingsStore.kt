@@ -25,7 +25,8 @@ enum class AutoDelete(val afterMs: Long?) {
 
 enum class SwipeAction { NONE, PLAY_NEXT, PLAY_LAST, ARCHIVE, DOWNLOAD }
 
-enum class LibrarySort { NAME, DATE_ADDED, LATEST_EPISODE }
+/** MANUAL is the custom order set by dragging tiles (stored in the `library_order` table). */
+enum class LibrarySort { NAME, DATE_ADDED, LATEST_EPISODE, MANUAL }
 
 /** Size of the artwork tiles on the Podcasts grid. MEDIUM is the original size. */
 enum class LibraryGridSize { SMALL, MEDIUM, LARGE }

@@ -268,6 +268,9 @@ interface FolderDao {
     @Query("SELECT folderId FROM podcast_folders WHERE podcastId = :podcastId")
     fun observeFolderIdFor(podcastId: Long): Flow<Long?>
 
+    @Query("SELECT folderId FROM podcast_folders WHERE podcastId = :podcastId")
+    suspend fun folderIdFor(podcastId: Long): Long?
+
     @Query("SELECT podcastId FROM podcast_folders WHERE folderId = :folderId")
     suspend fun podcastIdsIn(folderId: Long): List<Long>
 
@@ -286,6 +289,21 @@ interface FolderDao {
 
     @Query("SELECT * FROM folders WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun byName(name: String): FolderEntity?
+}
+
+@Dao
+interface LibraryOrderDao {
+    @Query("SELECT * FROM library_order")
+    fun observeAll(): Flow<List<LibraryOrderEntity>>
+
+    @Query("SELECT * FROM library_order")
+    suspend fun getAll(): List<LibraryOrderEntity>
+
+    @Upsert
+    suspend fun upsertAll(rows: List<LibraryOrderEntity>)
+
+    @Query("DELETE FROM library_order WHERE itemKey IN (:keys)")
+    suspend fun delete(keys: List<String>)
 }
 
 @Dao

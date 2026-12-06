@@ -26,12 +26,14 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
   - folders and folder membership (by feed URL)
   - episode state for every episode that isn't untouched: feed URL, GUID, enclosure URL, played state, position, last-played-at, played-at, **archived**
   - Up Next order
+  - library: the Podcasts grid's sort and its custom (drag to reorder) order, with shows keyed by feed URL and folders by name (optional; older files lack it)
 - **BK-6** Restore rules:
   - Missing subscriptions are subscribed (feed fetched); failures are listed afterwards, like OPML import.
   - Episodes match by (feed URL, GUID), falling back to enclosure URL. Episodes not in the current feed are skipped.
   - The backup's episode state replaces the local one when the backup is newer, or the local episode is untouched. Archived is OR-ed.
   - Folders match by name; missing ones are created. Per-podcast settings are applied only to podcasts the restore subscribed.
   - Up Next entries from the backup are appended after the current queue, skipping ones already queued.
+  - The custom library order is restored only when the backup used it and the local library has no custom order of its own (a new install, or one never reordered); the sort then switches to Custom. Shows and folders the backup doesn't place show first. Otherwise the local order and sort are kept.
 - **BK-7** When sync (Phase B) is on, subscriptions added by a restore are synced like any other subscribe. Restored episode state is **not** synced, so an old backup can't overwrite newer progress on the server.
 
 ## 3. Phase B — gPodder sync
