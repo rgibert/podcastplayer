@@ -172,6 +172,8 @@ class PodcastRepository(
                     enclosureType = e.enclosureType,
                     enclosureLength = e.enclosureLength,
                     imageUrl = e.imageUrl,
+                    episodeNumber = e.episodeNumber,
+                    seasonNumber = e.seasonNumber,
                 )
             }
             val inserted = episodes.insertAll(fresh.map { it.toEntity(podcast.id, now) })
@@ -345,6 +347,8 @@ class PodcastRepository(
         enclosureType = enclosureType,
         enclosureLength = enclosureLength,
         imageUrl = imageUrl,
+        episodeNumber = episodeNumber,
+        seasonNumber = seasonNumber,
     )
 
     companion object {

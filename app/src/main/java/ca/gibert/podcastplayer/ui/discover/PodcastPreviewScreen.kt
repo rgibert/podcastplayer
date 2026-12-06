@@ -34,6 +34,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import ca.gibert.podcastplayer.AppContainer
 import ca.gibert.podcastplayer.data.feed.Durations
+import ca.gibert.podcastplayer.data.feed.EpisodeNumbers
 import ca.gibert.podcastplayer.data.feed.ParsedFeed
 import ca.gibert.podcastplayer.data.repo.PodcastRepository
 import ca.gibert.podcastplayer.monitoring.ErrorReports
@@ -157,7 +158,10 @@ fun PodcastPreviewScreen(
                         items(episodes, key = { it.guid }) { e ->
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                                 Text(
-                                    listOfNotNull(e.pubDate?.let(Formats::date), e.durationSec?.let(Durations::formatShort))
+                                    listOfNotNull(
+                                        EpisodeNumbers.label(e.episodeNumber, e.seasonNumber),
+                                        e.pubDate?.let(Formats::date),
+                                        e.durationSec?.let(Durations::formatShort))
                                         .joinToString("  ·  "),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,

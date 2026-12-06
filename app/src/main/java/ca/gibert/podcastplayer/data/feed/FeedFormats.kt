@@ -104,3 +104,12 @@ object FeedDates {
         return null
     }
 }
+
+object EpisodeNumbers {
+    /** "S2 E14", "E14", or null when the feed gives no episode number. */
+    fun label(episode: Int?, season: Int?): String? = when {
+        episode == null -> null
+        season == null -> "E$episode"
+        else -> "S$season E$episode"
+    }
+}

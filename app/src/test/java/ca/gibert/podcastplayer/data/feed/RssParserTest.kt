@@ -105,4 +105,35 @@ class RssParserTest {
         assertEquals("Channel", feed.title)
         assertTrue(feed.episodes.single().title == "Item")
     }
+
+    @Test
+    fun readsEpisodeAndSeasonNumbers() {
+        val xml = """
+            <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"
+                 xmlns:podcast="https://podcastindex.org/namespace/1.0">
+              <channel><title>T</title>
+                <item><guid>a</guid><itunes:episode>14</itunes:episode><itunes:season>2</itunes:season>
+                  <podcast:episode>99</podcast:episode><enclosure url="https://x/a.mp3"/></item>
+                <item><guid>b</guid><podcast:episode>7</podcast:episode><enclosure url="https://x/b.mp3"/></item>
+                <item><guid>c</guid><podcast:episode>7.5</podcast:episode><itunes:episode> nope </itunes:episode>
+                  <enclosure url="https://x/c.mp3"/></item>
+                <item><guid>d</guid><enclosure url="https://x/d.mp3"/></item>
+              </channel>
+            </rss>
+        """.trimIndent()
+        val (a, b, c, d) = parse(xml).episodes
+        assertEquals(14, a.episodeNumber)
+        assertEquals(2, a.seasonNumber)
+        assertEquals(7, b.episodeNumber)
+        assertNull(b.seasonNumber)
+        assertNull(c.episodeNumber)
+        assertNull(d.episodeNumber)
+    }
+
+    @Test
+    fun episodeLabel() {
+        assertEquals("S2 E14", EpisodeNumbers.label(14, 2))
+        assertEquals("E14", EpisodeNumbers.label(14, null))
+        assertNull(EpisodeNumbers.label(null, 2))
+    }
 }

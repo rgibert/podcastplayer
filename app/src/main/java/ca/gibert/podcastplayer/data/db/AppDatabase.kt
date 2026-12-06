@@ -23,7 +23,7 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         PendingSubscriptionChange::class,
         LibraryOrderEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -90,9 +90,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v6: episode and season numbers from the feed. Filled in on the next refresh. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE episodes ADD COLUMN episodeNumber INTEGER")
+                db.execSQL("ALTER TABLE episodes ADD COLUMN seasonNumber INTEGER")
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(

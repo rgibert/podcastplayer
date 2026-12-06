@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.data.db.DownloadStatus
 import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.feed.Durations
+import ca.gibert.podcastplayer.data.feed.EpisodeNumbers
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EpisodeStatusLine
 import ca.gibert.podcastplayer.ui.common.Formats
@@ -95,7 +96,10 @@ fun EpisodeDetailScreen(
             Text(e.title, style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(4.dp))
             Text(
-                listOfNotNull(Formats.date(e.pubDate), e.durationSec?.let(Durations::formatShort)).joinToString("  ·  "),
+                listOfNotNull(
+                    EpisodeNumbers.label(e.episodeNumber, e.seasonNumber),
+                    Formats.date(e.pubDate),
+                    e.durationSec?.let(Durations::formatShort)).joinToString("  ·  "),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
