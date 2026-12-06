@@ -34,7 +34,7 @@ class StreamHandoffTest {
         assertTrue(stalls.isEmpty())
         scope.advanceTimeBy(2)
         scope.runCurrent()
-        assertEquals(listOf("stream" to "cdn.example.com"), stalls)
+        assertEquals<List<Pair<String, String?>>>(listOf("stream" to "cdn.example.com"), stalls)
         assertFalse(monitor.isActive)
 
         monitor.begin(PlaybackStartMonitor.START, "download", null)
