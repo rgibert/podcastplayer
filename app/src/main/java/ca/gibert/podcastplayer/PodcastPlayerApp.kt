@@ -3,8 +3,10 @@ package ca.gibert.podcastplayer
 import android.app.Application
 import ca.gibert.podcastplayer.backup.BackupWorker
 import ca.gibert.podcastplayer.data.settings.PrivacyPrefs
+import ca.gibert.podcastplayer.monitoring.IgnoredErrors
 import ca.gibert.podcastplayer.sync.SyncWorker
 import ca.gibert.podcastplayer.work.RefreshWorker
+import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -57,6 +59,8 @@ class PodcastPlayerApp : Application() {
                 "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
             // Never attach IP addresses, user identifiers, or request bodies.
             options.isSendDefaultPii = false
+            // Drop errors the app can't act on, such as DNS lookup failures.
+            options.beforeSend = SentryOptions.BeforeSendCallback { event, _ -> IgnoredErrors.filter(event) }
             options.tracesSampleRate = when {
                 !privacy.performanceMonitoring -> null
                 BuildConfig.DEBUG -> 1.0

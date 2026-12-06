@@ -3,6 +3,7 @@ package ca.gibert.podcastplayer.monitoring
 import ca.gibert.podcastplayer.data.HttpStatusException
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -53,14 +54,14 @@ class ErrorReportsTest {
 
     @Test
     fun throttlesRepeatedNetworkErrorsPerHost() {
-        ErrorReports.handled(UnknownHostException(), "feed_refresh", "https://a.example/rss")
-        ErrorReports.handled(UnknownHostException(), "feed_refresh", "https://a.example/rss")
-        ErrorReports.handled(UnknownHostException(), "feed_refresh", "https://b.example/rss")
+        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://a.example/rss")
+        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://a.example/rss")
+        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://b.example/rss")
         assertEquals(listOf("a.example", "b.example"), captured.map { it.tags["host"] })
         assertEquals(3, breadcrumbs.size)
 
         now += ErrorReports.NETWORK_THROTTLE_MS
-        ErrorReports.handled(UnknownHostException(), "feed_refresh", "https://a.example/rss")
+        ErrorReports.handled(SocketTimeoutException(), "feed_refresh", "https://a.example/rss")
         assertEquals(3, captured.size)
     }
 
@@ -100,5 +101,14 @@ class ErrorReportsTest {
         ErrorReports.handled(IllegalStateException(), "playback", network = true)
         ErrorReports.handled(IllegalStateException(), "playback", network = true)
         assertEquals(1, captured.size)
+    }
+
+    @Test
+    fun dnsFailuresOnlyLeaveABreadcrumb() {
+        val dns = UnknownHostException("Unable to resolve host \"anchor.fm\": No address associated with hostname")
+        ErrorReports.handled(dns, "feed_refresh", "https://anchor.fm/rss")
+        ErrorReports.handled(RuntimeException("wrapped", dns), "download", "https://anchor.fm/a.mp3")
+        assertTrue(captured.isEmpty())
+        assertEquals(2, breadcrumbs.size)
     }
 }
