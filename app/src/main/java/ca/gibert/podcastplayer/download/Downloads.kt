@@ -44,7 +44,7 @@ class Downloads(
     /**
      * Queues a download. Manual downloads only need a connection (the user
      * asked for it explicitly); automatic ones honour the Wi-Fi and charging
-     * settings.
+     * settings, and never replace a download that is already waiting.
      */
     suspend fun enqueue(episodeIds: List<Long>, automatic: Boolean = false) {
         val s = settings.current()
@@ -58,7 +58,7 @@ class Downloads(
 
         for (id in episodeIds) {
             val existing = dao.get(id)
-            if (existing?.status == DownloadStatus.DONE || existing?.status == DownloadStatus.RUNNING) continue
+            if (shouldSkip(existing?.status, automatic)) continue
             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(workDataOf(DownloadWorker.KEY_EPISODE_ID to id))
                 .setConstraints(constraints)
@@ -120,6 +120,18 @@ class Downloads(
 
     companion object {
         const val TAG = "download"
+
+        /**
+         * Done and running downloads are never restarted. An automatic request
+         * also leaves a queued one alone, so it can't swap a manual download's
+         * looser constraints for the Wi-Fi/charging ones.
+         */
+        fun shouldSkip(status: DownloadStatus?, automatic: Boolean): Boolean = when (status) {
+            DownloadStatus.DONE, DownloadStatus.RUNNING -> true
+            DownloadStatus.QUEUED -> automatic
+            DownloadStatus.FAILED, DownloadStatus.CANCELLED, null -> false
+        }
+
         fun workName(episodeId: Long) = "download-$episodeId"
     }
 }

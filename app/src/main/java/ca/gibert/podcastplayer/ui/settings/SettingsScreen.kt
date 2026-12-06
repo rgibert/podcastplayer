@@ -211,6 +211,9 @@ fun SettingsScreen(
             }
 
             SectionTitle("Downloads & storage")
+            SwitchRow("Download episodes added to Up Next", s.downloadQueued, "Follows the Wi-Fi and charging settings below") { v ->
+                update { it.copy(downloadQueued = v) }
+            }
             SwitchRow("Auto-download on Wi-Fi only", s.wifiOnlyDownloads) { v -> update { it.copy(wifiOnlyDownloads = v) } }
             SwitchRow("Auto-download only while charging", s.chargingOnlyDownloads) { v ->
                 update { it.copy(chargingOnlyDownloads = v) }
