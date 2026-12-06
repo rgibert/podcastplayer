@@ -45,6 +45,8 @@ data class AppSettings(
     val effects: PlaybackEffects = PlaybackEffects(),
     val playedThresholdSec: Int = 30,
     val autoPlayQueue: Boolean = true,
+    /** Archive episodes as soon as they're marked played (finished, marked by hand, or synced). */
+    val archivePlayed: Boolean = true,
     val shakeToExtendSleep: Boolean = true,
     val wifiOnlyDownloads: Boolean = true,
     val chargingOnlyDownloads: Boolean = false,
@@ -82,6 +84,7 @@ class SettingsStore(context: Context) {
             prefs[BOOST] = next.effects.volumeBoost
             prefs[PLAYED_THRESHOLD] = next.playedThresholdSec
             prefs[AUTOPLAY] = next.autoPlayQueue
+            prefs[ARCHIVE_PLAYED] = next.archivePlayed
             prefs[SHAKE] = next.shakeToExtendSleep
             prefs[WIFI_ONLY] = next.wifiOnlyDownloads
             prefs[CHARGING_ONLY] = next.chargingOnlyDownloads
@@ -111,6 +114,7 @@ class SettingsStore(context: Context) {
             ),
             playedThresholdSec = this[PLAYED_THRESHOLD] ?: d.playedThresholdSec,
             autoPlayQueue = this[AUTOPLAY] ?: d.autoPlayQueue,
+            archivePlayed = this[ARCHIVE_PLAYED] ?: d.archivePlayed,
             shakeToExtendSleep = this[SHAKE] ?: d.shakeToExtendSleep,
             wifiOnlyDownloads = this[WIFI_ONLY] ?: d.wifiOnlyDownloads,
             chargingOnlyDownloads = this[CHARGING_ONLY] ?: d.chargingOnlyDownloads,
@@ -149,6 +153,7 @@ class SettingsStore(context: Context) {
         val BOOST = booleanPreferencesKey("volume_boost")
         val PLAYED_THRESHOLD = intPreferencesKey("played_threshold_sec")
         val AUTOPLAY = booleanPreferencesKey("autoplay_queue")
+        val ARCHIVE_PLAYED = booleanPreferencesKey("archive_played")
         val SHAKE = booleanPreferencesKey("shake_extend_sleep")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val CHARGING_ONLY = booleanPreferencesKey("charging_only_downloads")

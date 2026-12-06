@@ -316,9 +316,14 @@ class PodcastRepository(
 
     // ---- Episode actions ----
 
-    /** [at] is when it was played; sync passes the remote change's time and [record] = false. */
+    /**
+     * [at] is when it was played; sync passes the remote change's time and [record] = false.
+     * With "Archive played episodes" on, they're archived too; their downloads are left to the
+     * "Delete played downloads" setting rather than deleted the way a manual archive does.
+     */
     suspend fun markPlayed(ids: List<Long>, record: Boolean = true, at: Long = clock()) {
         episodes.markPlayed(ids, at)
+        if (settings.current().archivePlayed) episodes.setArchived(ids, true)
         queue.removeAll(ids)
         downloads.onPlayed(ids)
         if (record) syncRecorder?.played(ids)
