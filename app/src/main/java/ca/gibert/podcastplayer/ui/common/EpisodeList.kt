@@ -65,6 +65,7 @@ import ca.gibert.podcastplayer.data.db.DownloadStatus
 import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
 import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.feed.Durations
+import ca.gibert.podcastplayer.data.feed.EpisodeNumbers
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.SwipeAction
 
@@ -288,7 +289,11 @@ fun EpisodeRow(
         }
         Column(Modifier.weight(1f).alpha(if (played) 0.55f else 1f)) {
             Text(
-                Formats.date(e.pubDate) + if (showArtwork) "  ·  ${item.podcast.title.uppercase()}" else "",
+                listOfNotNull(
+                    EpisodeNumbers.label(e.episodeNumber, e.seasonNumber),
+                    Formats.date(e.pubDate),
+                    item.podcast.title.uppercase().takeIf { showArtwork },
+                ).joinToString("  ·  "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

@@ -117,7 +117,8 @@ interface EpisodeDao {
         """
         UPDATE episodes SET title = :title, description = :description, durationSec = :durationSec,
             enclosureUrl = :enclosureUrl, enclosureType = :enclosureType,
-            enclosureLength = :enclosureLength, imageUrl = :imageUrl
+            enclosureLength = :enclosureLength, imageUrl = :imageUrl,
+            episodeNumber = :episodeNumber, seasonNumber = :seasonNumber
         WHERE podcastId = :podcastId AND guid = :guid
         """,
     )
@@ -131,6 +132,8 @@ interface EpisodeDao {
         enclosureType: String?,
         enclosureLength: Long?,
         imageUrl: String?,
+        episodeNumber: Int?,
+        seasonNumber: Int?,
     )
 
     @Query("UPDATE episodes SET positionMs = :positionMs, playedState = :state, lastPlayedAt = :now WHERE id = :id")

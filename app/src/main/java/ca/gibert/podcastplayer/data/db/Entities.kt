@@ -93,6 +93,10 @@ data class EpisodeEntity(
     val lastPlayedAt: Long? = null,
     val archived: Boolean = false,
     val playedAt: Long? = null,
+    /** From `itunes:episode` / `podcast:episode`. Added in DB v6. */
+    val episodeNumber: Int? = null,
+    /** From `itunes:season` / `podcast:season`. Added in DB v6. */
+    val seasonNumber: Int? = null,
 )
 
 enum class DownloadStatus { QUEUED, RUNNING, DONE, FAILED, CANCELLED }

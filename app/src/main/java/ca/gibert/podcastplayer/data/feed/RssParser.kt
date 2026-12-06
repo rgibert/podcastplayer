@@ -22,6 +22,8 @@ data class ParsedEpisode(
     val enclosureType: String?,
     val enclosureLength: Long?,
     val imageUrl: String?,
+    val episodeNumber: Int? = null,
+    val seasonNumber: Int? = null,
 )
 
 class FeedParseException(message: String) : Exception(message)
@@ -92,6 +94,10 @@ class RssParser(private val newParser: () -> XmlPullParser) {
         var type: String? = null
         var length: Long? = null
         var image: String? = null
+        var itunesEpisode: Int? = null
+        var itunesSeason: Int? = null
+        var podcastEpisode: Int? = null
+        var podcastSeason: Int? = null
 
         while (!(p.next() == XmlPullParser.END_TAG && p.depth == itemDepth)) {
             if (p.eventType == XmlPullParser.END_DOCUMENT) break
@@ -111,6 +117,10 @@ class RssParser(private val newParser: () -> XmlPullParser) {
                 ns == ITUNES && p.name == "summary" -> itunesSummary = readText(p)
                 ns == ITUNES && p.name == "duration" -> duration = Durations.parse(readText(p))
                 ns == ITUNES && p.name == "image" -> image = p.getAttributeValue(null, "href")
+                ns == ITUNES && p.name == "episode" -> itunesEpisode = readNumber(readText(p))
+                ns == ITUNES && p.name == "season" -> itunesSeason = readNumber(readText(p))
+                ns == PODCAST && p.name == "episode" -> podcastEpisode = readNumber(readText(p))
+                ns == PODCAST && p.name == "season" -> podcastSeason = readNumber(readText(p))
             }
         }
 
@@ -125,6 +135,8 @@ class RssParser(private val newParser: () -> XmlPullParser) {
             enclosureType = type,
             enclosureLength = length,
             imageUrl = image?.trim()?.takeIf { it.isNotEmpty() },
+            episodeNumber = itunesEpisode ?: podcastEpisode,
+            seasonNumber = itunesSeason ?: podcastSeason,
         )
     }
 
@@ -139,6 +151,12 @@ class RssParser(private val newParser: () -> XmlPullParser) {
         }
         return url
     }
+
+    /** A positive whole number, e.g. `14` or `14.0`; anything else (`14.5`, `0`, `two`) is null. */
+    private fun readNumber(raw: String): Int? =
+        raw.toBigDecimalOrNull()
+            ?.takeIf { it.signum() > 0 && it.stripTrailingZeros().scale() <= 0 }
+            ?.let { runCatching { it.intValueExact() }.getOrNull() }
 
     /** Reads the text content of the current element (including CDATA), skipping nested tags. */
     private fun readText(p: XmlPullParser): String {
@@ -157,5 +175,6 @@ class RssParser(private val newParser: () -> XmlPullParser) {
     companion object {
         const val ITUNES = "http://www.itunes.com/dtds/podcast-1.0.dtd"
         const val CONTENT = "http://purl.org/rss/1.0/modules/content/"
+        const val PODCAST = "https://podcastindex.org/namespace/1.0"
     }
 }
