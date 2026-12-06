@@ -65,6 +65,19 @@ val appVersionCode = (
     ?.toIntOrNull()
     ?: versionCodeFor(appVersionName)
 
+// Short commit SHA shown as the version in debug builds. CI passes the PR head
+// commit (GITHUB_SHA is the merge commit on pull requests); local builds ask git.
+val gitSha = (
+    providers.environmentVariable("APP_GIT_SHA").orNull
+        ?: providers.environmentVariable("GITHUB_SHA").orNull
+        ?: runCatching {
+            providers.exec {
+                commandLine("git", "rev-parse", "HEAD")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.get()
+        }.getOrNull()
+).orEmpty().trim().take(7).ifEmpty { "dev" }
+
 android {
     namespace = "ca.gibert.podcastplayer"
     compileSdk = 35
@@ -97,7 +110,13 @@ android {
     }
 
     buildTypes {
+        // APP_VERSION is what the app shows (Profile, Sentry release, User-Agent):
+        // the release version in release builds, the commit SHA in debug builds.
+        debug {
+            buildConfigField("String", "APP_VERSION", "\"$gitSha\"")
+        }
         release {
+            buildConfigField("String", "APP_VERSION", "\"$appVersionName\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
