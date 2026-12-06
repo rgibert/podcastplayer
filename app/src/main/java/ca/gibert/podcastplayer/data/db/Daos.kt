@@ -296,6 +296,9 @@ interface LibraryOrderDao {
     @Query("SELECT * FROM library_order")
     fun observeAll(): Flow<List<LibraryOrderEntity>>
 
+    @Query("SELECT * FROM library_order")
+    suspend fun getAll(): List<LibraryOrderEntity>
+
     @Upsert
     suspend fun upsertAll(rows: List<LibraryOrderEntity>)
 

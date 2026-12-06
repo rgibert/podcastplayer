@@ -2,7 +2,9 @@ package ca.gibert.podcastplayer.backup
 
 import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
+import ca.gibert.podcastplayer.data.db.LibraryOrderEntity
 import ca.gibert.podcastplayer.data.db.PlayedState
+import ca.gibert.podcastplayer.data.settings.LibrarySort
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -22,6 +24,11 @@ class BackupCodecTest {
             BackupEpisode("https://a/feed", "g2", "https://a/2.mp3", archived = true),
         ),
         upNext = listOf(BackupEpisodeRef("https://a/feed", "g1", "https://a/1.mp3")),
+        library = BackupLibrary(
+            sort = LibrarySort.MANUAL,
+            podcastOrder = mapOf("https://a/feed" to 0, "https://b/feed" to 1),
+            folderOrder = mapOf("News" to 0),
+        ),
     )
 
     @Test
@@ -57,4 +64,30 @@ class BackupCodecTest {
             enclosureUrl = "https://a/1.mp3", enclosureType = null, enclosureLength = null, imageUrl = null,
             playedState = state, positionMs = positionMs, lastPlayedAt = lastPlayedAt,
         )
+
+    @Test
+    fun filesWithoutLibraryStillDecode() {
+        val file = BackupCodec.decode("""{"formatVersion":1,"subscriptions":[]}""")
+        assertEquals(null, file.library)
+    }
+
+    @Test
+    fun unknownSortDecodesAsNull() {
+        val file = BackupCodec.decode("""{"formatVersion":1,"library":{"sort":"RANDOM"}}""")
+        assertEquals(null, file.library!!.sort)
+    }
+
+    @Test
+    fun restoredOrderMapsFeedsAndFolderNamesToTileKeysAndSkipsUnknown() {
+        val lib = BackupLibrary(
+            sort = LibrarySort.MANUAL,
+            podcastOrder = mapOf("https://a/feed" to 2, "https://gone/feed" to 0),
+            folderOrder = mapOf("News" to 1, "Missing" to 3),
+        )
+        val rows = BackupCodec.restoredOrder(lib, mapOf("https://a/feed" to 7L), mapOf("news" to 4L))
+        assertEquals(
+            setOf(LibraryOrderEntity("p7", 2), LibraryOrderEntity("f4", 1)),
+            rows.toSet(),
+        )
+    }
 }
