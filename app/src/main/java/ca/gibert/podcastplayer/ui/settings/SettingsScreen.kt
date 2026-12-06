@@ -11,9 +11,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +56,7 @@ fun SettingsScreen(
     snackbar: SnackbarHostState,
     onInProgress: () -> Unit,
     onDownloads: () -> Unit,
-    onUpNext: () -> Unit,
+    onNewReleases: () -> Unit,
     onBackupSync: () -> Unit,
 ) {
     val c = LocalContainer.current
@@ -147,7 +147,7 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 32.dp),
         ) {
-            ClickRow("Up Next", icon = Icons.AutoMirrored.Outlined.PlaylistPlay, onClick = onUpNext)
+            ClickRow("New Releases", icon = Icons.Outlined.NewReleases, onClick = onNewReleases)
             ClickRow("In Progress", icon = Icons.Outlined.HourglassTop, onClick = onInProgress)
             ClickRow("Downloads", subtitle = Formats.bytes(storage), icon = Icons.Outlined.DownloadForOffline, onClick = onDownloads)
             HorizontalDivider()

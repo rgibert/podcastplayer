@@ -7,7 +7,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 ## Features
 
 - **Discover:** Podcast Index search and trending, adding a feed by URL, and a preview before subscribing.
-- **Library:** podcast grid with unplayed badges and three sort orders, colour-coded folders to group shows, plus New Releases (last 14 days), In Progress and Downloads views.
+- **Library:** podcast grid with unplayed badges and three sort orders, colour-coded folders to group shows, plus New Releases (last 14 days), In Progress and Downloads views in Profile.
 - **Playback:** Media3 background playback with lock-screen, notification, headset and Bluetooth controls. Next/previous buttons act as skip forward/back.
 - **Effects:**
   - variable speed (0.5–3x)
@@ -16,7 +16,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
   - per-podcast overrides of the above
   - configurable skip intervals
   - per-podcast intro/outro skip
-- **Up Next:** drag to reorder, swipe to remove, play next/last, per-podcast auto-add, auto-advance.
+- **Up Next:** its own bottom-nav tab (also in the full player). Drag to reorder, swipe to remove, play next/last, per-podcast auto-add, auto-advance.
 - **Downloads:** a custom WorkManager + OkHttp downloader that resumes with HTTP Range, retries 3 times, and runs at most 2 downloads at once. Episodes added to Up Next are downloaded automatically (can be turned off). Auto-downloads can be limited to Wi-Fi only and/or while charging. Played downloads can be auto-deleted.
 - **Refresh:** a periodic background refresh (every 3 h by default) using conditional GETs, followed by new-episode notifications.
 - **Sleep timer:** presets or end of episode, with a 10 s fade-out and shake to add 5 min.

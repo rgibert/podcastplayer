@@ -150,7 +150,7 @@ Unique index on (podcastId, guid). Global settings live in DataStore. Sentry tog
 
 ## 7. Navigation
 
-Bottom nav: **Podcasts** · **New Releases** · **Discover** · **Profile**
+Bottom nav: **Podcasts** · **Up Next** · **Discover** · **Profile**. New Releases, In Progress and Downloads open from Profile.
 Persistent mini-player above the bottom nav. The full player slides up over everything, with Now Playing and Up Next tabs.
 
 ## 8. Sentry
