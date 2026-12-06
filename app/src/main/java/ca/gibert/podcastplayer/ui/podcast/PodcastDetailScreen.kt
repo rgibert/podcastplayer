@@ -65,6 +65,7 @@ import ca.gibert.podcastplayer.ui.common.rememberArtworkColor
 import ca.gibert.podcastplayer.ui.player.EffectsEditor
 import ca.gibert.podcastplayer.ui.podcasts.MoveToFolderDialog
 import ca.gibert.podcastplayer.ui.settings.ChoiceRow
+import ca.gibert.podcastplayer.ui.settings.ClickRow
 import ca.gibert.podcastplayer.ui.settings.SectionTitle
 import ca.gibert.podcastplayer.ui.settings.SwitchRow
 import kotlinx.coroutines.launch
@@ -91,6 +92,7 @@ fun PodcastDetailScreen(
     var confirmUnsubscribe by remember { mutableStateOf(false) }
     var confirmArchiveAll by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
+    var editAutoArchive by remember { mutableStateOf(false) }
     // Persisted per podcast so the choice survives leaving the screen.
     val showArchived = settings.showArchived
     fun setShowArchived(show: Boolean) {
@@ -213,8 +215,30 @@ fun PodcastDetailScreen(
 
     if (showSettings) {
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            PodcastSettingsSheet(settings) { updated -> scope.launch { c.podcasts.updateSettings(updated) } }
+            PodcastSettingsSheet(
+                settings,
+                onEditAutoArchive = { editAutoArchive = true },
+            ) { updated -> scope.launch { c.podcasts.updateSettings(updated) } }
         }
+    }
+
+    if (editAutoArchive) {
+        val titles = remember(episodes) { episodes.filter { !it.episode.archived }.map { it.episode.title } }
+        AutoArchiveDialog(
+            initial = settings.autoArchiveRegex,
+            titles = titles,
+            onDismiss = { editAutoArchive = false },
+            onSave = { pattern, archiveExisting ->
+                editAutoArchive = false
+                scope.launch {
+                    c.podcasts.updateSettings(settings.copy(autoArchiveRegex = pattern))
+                    if (archiveExisting) {
+                        val n = c.podcasts.archiveMatching(podcastId, pattern)
+                        if (n > 0) snackbar.showSnackbar("Archived $n episode${if (n == 1) "" else "s"}")
+                    }
+                }
+            },
+        )
     }
 
     if (showFolders) {
@@ -321,7 +345,11 @@ private fun PodcastHeader(podcast: PodcastEntity, episodeCount: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PodcastSettingsSheet(s: PodcastSettingsEntity, onChange: (PodcastSettingsEntity) -> Unit) {
+private fun PodcastSettingsSheet(
+    s: PodcastSettingsEntity,
+    onEditAutoArchive: () -> Unit,
+    onChange: (PodcastSettingsEntity) -> Unit,
+) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -372,6 +400,11 @@ private fun PodcastSettingsSheet(s: PodcastSettingsEntity, onChange: (PodcastSet
             },
         ) { onChange(s.copy(autoAddToQueue = it)) }
         SwitchRow("Notifications", s.notifyNewEpisodes) { onChange(s.copy(notifyNewEpisodes = it)) }
+        ClickRow(
+            "Auto-archive titles matching",
+            subtitle = s.autoArchiveRegex?.takeIf { it.isNotBlank() } ?: "Off",
+            onClick = onEditAutoArchive,
+        )
 
         SectionTitle("Episode order")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

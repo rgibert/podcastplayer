@@ -18,7 +18,7 @@ class BackupCodecTest {
     private val sample = BackupFile(
         createdAt = "2026-12-05T19:00:00Z",
         subscriptions = listOf(
-            BackupPodcast("https://a/feed", "A", 1, BackupPodcastSettings(speed = 1.5f, autoAddToQueue = AutoAddMode.TOP)),
+            BackupPodcast("https://a/feed", "A", 1, BackupPodcastSettings(speed = 1.5f, autoAddToQueue = AutoAddMode.TOP, autoArchiveRegex = "trailer")),
         ),
         folders = listOf(BackupFolder("News", 2, listOf("https://a/feed"))),
         episodes = listOf(
@@ -148,5 +148,15 @@ class BackupCodecTest {
             """{"formatVersion":1,"subscriptions":[{"feedUrl":"u","settings":{"effectsOverride":false,"speed":2.0,"trimSilence":true}}]}""",
         )
         assertEquals(PodcastSettingsEntity(podcastId = 1), file.subscriptions[0].settings!!.toEntity(1))
+    }
+
+    @Test
+    fun autoArchiveRegexRoundTripsAndIsOmittedWhenOff() {
+        val on = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, autoArchiveRegex = "^bonus"))
+        assertEquals("^bonus", on.toEntity(3).autoArchiveRegex)
+
+        val off = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, autoArchiveRegex = " "))
+        assertFalse(BackupCodec.encode(BackupFile(subscriptions = listOf(BackupPodcast("u", settings = off)))).contains("autoArchiveRegex"))
+        assertEquals(PodcastSettingsEntity(podcastId = 3), off.toEntity(3))
     }
 }

@@ -57,6 +57,11 @@ data class PodcastSettingsEntity(
     val episodeSort: EpisodeSort = EpisodeSort.NEWEST_FIRST,
     /** Whether archived episodes are listed on the podcast page. Added in DB v2. */
     @ColumnInfo(defaultValue = "0") val showArchived: Boolean = false,
+    /**
+     * New episodes whose title matches this regex (case-insensitive, anywhere in the title)
+     * are archived as they arrive. Null or blank means off. Added in DB v7.
+     */
+    val autoArchiveRegex: String? = null,
 )
 
 enum class PlayedState { UNPLAYED, IN_PROGRESS, PLAYED }

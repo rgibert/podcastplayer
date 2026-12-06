@@ -101,6 +101,9 @@ interface EpisodeDao {
     )
     fun observeDownloads(): Flow<List<EpisodeWithPodcast>>
 
+    @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND archived = 0")
+    suspend fun unarchivedForPodcast(podcastId: Long): List<EpisodeEntity>
+
     @Query("SELECT id FROM episodes WHERE podcastId = :podcastId")
     suspend fun idsForPodcast(podcastId: Long): List<Long>
 
