@@ -47,6 +47,7 @@ data class AppSettings(
     val shakeToExtendSleep: Boolean = true,
     val wifiOnlyDownloads: Boolean = true,
     val chargingOnlyDownloads: Boolean = false,
+    val downloadQueued: Boolean = true,
     val autoDelete: AutoDelete = AutoDelete.OFF,
     val refreshIntervalHours: Int = 3,
     val newEpisodeNotifications: Boolean = true,
@@ -81,6 +82,7 @@ class SettingsStore(context: Context) {
             prefs[SHAKE] = next.shakeToExtendSleep
             prefs[WIFI_ONLY] = next.wifiOnlyDownloads
             prefs[CHARGING_ONLY] = next.chargingOnlyDownloads
+            prefs[DOWNLOAD_QUEUED] = next.downloadQueued
             prefs[AUTO_DELETE] = next.autoDelete.name
             prefs[REFRESH_HOURS] = next.refreshIntervalHours
             prefs[NOTIFY] = next.newEpisodeNotifications
@@ -108,6 +110,7 @@ class SettingsStore(context: Context) {
             shakeToExtendSleep = this[SHAKE] ?: d.shakeToExtendSleep,
             wifiOnlyDownloads = this[WIFI_ONLY] ?: d.wifiOnlyDownloads,
             chargingOnlyDownloads = this[CHARGING_ONLY] ?: d.chargingOnlyDownloads,
+            downloadQueued = this[DOWNLOAD_QUEUED] ?: d.downloadQueued,
             autoDelete = enumOr(this[AUTO_DELETE], d.autoDelete),
             refreshIntervalHours = this[REFRESH_HOURS] ?: d.refreshIntervalHours,
             newEpisodeNotifications = this[NOTIFY] ?: d.newEpisodeNotifications,
@@ -144,6 +147,7 @@ class SettingsStore(context: Context) {
         val SHAKE = booleanPreferencesKey("shake_extend_sleep")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val CHARGING_ONLY = booleanPreferencesKey("charging_only_downloads")
+        val DOWNLOAD_QUEUED = booleanPreferencesKey("download_queued")
         val AUTO_DELETE = stringPreferencesKey("auto_delete")
         val REFRESH_HOURS = intPreferencesKey("refresh_hours")
         val NOTIFY = booleanPreferencesKey("notify_new_episodes")

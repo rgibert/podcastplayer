@@ -25,7 +25,8 @@ data class BackupFile(
     val subscriptions: List<BackupPodcast> = emptyList(),
     val folders: List<BackupFolder> = emptyList(),
     val episodes: List<BackupEpisode> = emptyList(),
-    val upNext: List<BackupEpisodeRef> = emptyList(),
+    // No Up Next: the queue is listening-in-progress state, not something to restore.
+    // Older files still carry an `upNext` list; it is ignored like any unknown key.
     /** Podcasts grid sort and custom order. Absent from files made before drag to reorder. */
     val library: BackupLibrary? = null,
     /** The global playback effects (speed, trim silence, volume boost). Absent from older files. */
@@ -122,13 +123,6 @@ data class BackupLibrary(
     val podcastOrder: Map<String, Int> = emptyMap(),
     /** Position by folder name (folders are matched by name on restore). */
     val folderOrder: Map<String, Int> = emptyMap(),
-)
-
-@Serializable
-data class BackupEpisodeRef(
-    val feedUrl: String,
-    val guid: String,
-    val enclosureUrl: String = "",
 )
 
 @Serializable

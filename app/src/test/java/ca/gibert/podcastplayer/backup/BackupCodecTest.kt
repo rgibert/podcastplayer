@@ -25,7 +25,6 @@ class BackupCodecTest {
             BackupEpisode("https://a/feed", "g1", "https://a/1.mp3", PlayedState.IN_PROGRESS, 61_000, lastPlayedAt = 10),
             BackupEpisode("https://a/feed", "g2", "https://a/2.mp3", archived = true),
         ),
-        upNext = listOf(BackupEpisodeRef("https://a/feed", "g1", "https://a/1.mp3")),
         library = BackupLibrary(
             sort = LibrarySort.MANUAL,
             podcastOrder = mapOf("https://a/feed" to 0, "https://b/feed" to 1),
@@ -46,6 +45,15 @@ class BackupCodecTest {
         val file = BackupCodec.decode(text)
         assertEquals(AutoAddMode.OFF, file.subscriptions.single().settings!!.autoAddToQueue)
         assertEquals(PlayedState.UNPLAYED, file.episodes.single().playedState)
+    }
+
+    @Test
+    fun ignoresUpNextFromOlderFiles() {
+        val text = """{"formatVersion":1,"subscriptions":[{"feedUrl":"https://a/feed"}],
+            "upNext":[{"feedUrl":"https://a/feed","guid":"g1","enclosureUrl":"https://a/1.mp3"}]}"""
+        val file = BackupCodec.decode(text)
+        assertEquals("https://a/feed", file.subscriptions.single().feedUrl)
+        assertFalse("upNext" in BackupCodec.encode(file))
     }
 
     @Test

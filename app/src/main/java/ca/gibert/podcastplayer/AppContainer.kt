@@ -120,8 +120,12 @@ class AppContainer(context: Context) {
         ),
     )
 
-    val queue = QueueRepository(db)
     val downloads = Downloads(appContext, db, settings)
+
+    /** Episodes added to Up Next are downloaded (as automatic downloads) unless turned off in Settings. */
+    val queue = QueueRepository(db) { ids ->
+        if (settings.current().downloadQueued) downloads.enqueue(ids, automatic = true)
+    }
 
     val podcasts = PodcastRepository(
         db = db,
@@ -142,7 +146,7 @@ class AppContainer(context: Context) {
         serviceFor = { GpodderClient(syncClient, json, it) },
     )
     val nextcloudLogin = NextcloudLoginFlow(syncClient, json)
-    val backup = BackupManager(appContext, db, podcasts, queue, syncPrefs, settings)
+    val backup = BackupManager(appContext, db, podcasts, syncPrefs, settings)
 
     val folders = FolderRepository(db)
 

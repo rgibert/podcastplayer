@@ -17,7 +17,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
   - configurable skip intervals
   - per-podcast intro/outro skip
 - **Up Next:** drag to reorder, swipe to remove, play next/last, per-podcast auto-add, auto-advance.
-- **Downloads:** a custom WorkManager + OkHttp downloader that resumes with HTTP Range, retries 3 times, and runs at most 2 downloads at once. Auto-downloads can be limited to Wi-Fi only and/or while charging. Played downloads can be auto-deleted.
+- **Downloads:** a custom WorkManager + OkHttp downloader that resumes with HTTP Range, retries 3 times, and runs at most 2 downloads at once. Episodes added to Up Next are downloaded automatically (can be turned off). Auto-downloads can be limited to Wi-Fi only and/or while charging. Played downloads can be auto-deleted.
 - **Refresh:** a periodic background refresh (every 3 h by default) using conditional GETs, followed by new-episode notifications.
 - **Sleep timer:** presets or end of episode, with a 10 s fade-out and shake to add 5 min.
 - **Show notes:** links are clickable and `hh:mm:ss` timestamps seek the player.
@@ -29,7 +29,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 
 Profile → Backup & sync. Both are off until set up.
 
-- **Backup file:** a JSON snapshot of subscriptions, folders, Up Next and each episode's progress, played and **archived** state. Pick any file location in the system picker (Google Drive, Nextcloud, a Syncthing folder, local storage); it's overwritten daily or on demand. Restore merges and never deletes.
+- **Backup file:** a JSON snapshot of subscriptions, folders and each episode's progress, played and **archived** state. Pick any file location in the system picker (Google Drive, Nextcloud, a Syncthing folder, local storage); it's overwritten daily or on demand. Restore merges and never deletes.
 - **Sync:** subscriptions, progress and played/unplayed over the gPodder sync API, so it also works with AntennaPod, Kasts and gPodder.
   - *gPodder server:* gpodder.net (free account) or a self-hosted [oPodSync](https://github.com/kd2org/opodsync), goPodder, gpodder2go or rpodder.
   - *Nextcloud:* needs the [GPodder Sync](https://apps.nextcloud.com/apps/gpoddersync) app; sign-in uses Nextcloud's browser login, so the app only ever holds an app password.
