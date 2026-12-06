@@ -2,6 +2,7 @@ package ca.gibert.podcastplayer.download
 
 import android.content.Context
 import android.webkit.MimeTypeMap
+import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -95,7 +96,24 @@ class Downloads(
         dao.delete(episodeId)
     }
 
-    suspend fun deleteAll(episodeIds: List<Long>) = episodeIds.forEach { delete(it) }
+    /**
+     * Batch version of [delete] for bulk actions (archiving or marking hundreds of episodes).
+     * Only episodes that actually have a download are touched, the folder is listed once, and
+     * the rows go in one transaction: deleting them one by one invalidated every open episode
+     * list once per episode, and the re-queries starved the screen navigated back to.
+     */
+    suspend fun deleteAll(episodeIds: List<Long>) {
+        val ids = episodeIds.distinct().chunked(SQL_BATCH).flatMap { dao.existing(it) }
+        if (ids.isEmpty()) return
+        ids.forEach { workManager.cancelUniqueWork(workName(it)) }
+        val idSet = ids.toSet()
+        withContext(Dispatchers.IO) {
+            directory().listFiles()
+                ?.filter { it.name.substringBefore('.').toLongOrNull() in idSet }
+                ?.forEach { it.delete() }
+        }
+        db.withTransaction { ids.chunked(SQL_BATCH).forEach { dao.deleteAll(it) } }
+    }
 
     suspend fun deleteAllPlayed() = deleteAll(dao.playedCompleted())
 
@@ -120,6 +138,9 @@ class Downloads(
 
     companion object {
         const val TAG = "download"
+
+        /** Stays under SQLite's 999 bound-parameter limit on older Android versions. */
+        private const val SQL_BATCH = 500
 
         /**
          * Done and running downloads are never restarted. An automatic request

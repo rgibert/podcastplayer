@@ -207,6 +207,12 @@ interface DownloadDao {
     @Query("DELETE FROM downloads WHERE episodeId = :episodeId")
     suspend fun delete(episodeId: Long)
 
+    @Query("SELECT episodeId FROM downloads WHERE episodeId IN (:episodeIds)")
+    suspend fun existing(episodeIds: List<Long>): List<Long>
+
+    @Query("DELETE FROM downloads WHERE episodeId IN (:episodeIds)")
+    suspend fun deleteAll(episodeIds: List<Long>)
+
     @Query("SELECT * FROM downloads WHERE status = 'DONE'")
     suspend fun completed(): List<DownloadEntity>
 
