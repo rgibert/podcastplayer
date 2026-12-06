@@ -76,6 +76,15 @@ class AppContainer(context: Context) {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * For streaming episodes: no disk cache (audio would just churn the 20 MB feed cache)
+     * and the same long read timeout as downloads, for slow podcast CDNs.
+     */
+    val streamClient: OkHttpClient = httpClient.newBuilder()
+        .cache(null)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
     /** No HTTP cache: sync responses are per-user and must always be fresh. */
     val syncClient: OkHttpClient = httpClient.newBuilder().cache(null).build()
 

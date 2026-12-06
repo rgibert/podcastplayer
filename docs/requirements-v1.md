@@ -62,7 +62,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 - **FR-15** Background playback via MediaSessionService, with notification and lock-screen controls.
 - **FR-16** Headset and Bluetooth media buttons (play/pause, skip). Next/previous map to skip forward/back. Pause when headphones are unplugged.
 - **FR-17** Correct audio-focus handling: pause on calls, duck or pause for notifications.
-- **FR-18** Stream or play local file, preferring the local file when downloaded.
+- **FR-18** Stream or play local file, preferring the local file when downloaded. Playing an episode that isn't downloaded streams it at once and downloads it alongside; when the download finishes, playback switches to the file at the same position (paused stays paused).
 - **FR-19** Resume position saved per episode, at least every 10 s and on pause, stop, or switching episodes.
 - **FR-20** Mark played automatically when stopped within N seconds of the end (default 30 s, configurable), or on reaching the end.
 - **FR-21** Mini-player bar above bottom nav. Tap expands to the full player.

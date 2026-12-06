@@ -21,8 +21,20 @@ class MediaItemFactory(private val db: AppDatabase) {
     }
 
     fun build(e: EpisodeWithPodcast): MediaItem {
-        val local = e.download?.takeIf { e.isDownloaded }?.localPath?.let(::File)?.takeIf { it.exists() }
-        val uri = local?.let(Uri::fromFile) ?: Uri.parse(e.episode.enclosureUrl)
+        val uri = localFile(e)?.let(Uri::fromFile) ?: Uri.parse(e.episode.enclosureUrl)
+        return item(e, uri)
+    }
+
+    /** The downloaded copy as a media item, or null while it isn't on disk yet. */
+    suspend fun buildLocal(episodeId: Long): MediaItem? {
+        val e = db.episodeDao().getWithPodcast(episodeId) ?: return null
+        return localFile(e)?.let { item(e, Uri.fromFile(it)) }
+    }
+
+    private fun localFile(e: EpisodeWithPodcast): File? =
+        e.download?.takeIf { e.isDownloaded }?.localPath?.let(::File)?.takeIf { it.exists() }
+
+    private fun item(e: EpisodeWithPodcast, uri: Uri): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(e.episode.title)
             .setArtist(e.podcast.title)
@@ -37,6 +49,16 @@ class MediaItemFactory(private val db: AppDatabase) {
             .setUri(uri)
             .setMediaMetadata(metadata)
             .build()
+    }
+
+    companion object {
+        /** True when [item] plays over the network rather than from a downloaded file. */
+        fun isStream(item: MediaItem?): Boolean = isStreamUri(item?.localConfiguration?.uri?.toString())
+
+        fun isStreamUri(uri: String?): Boolean {
+            val scheme = uri?.substringBefore(':', "")?.lowercase() ?: return false
+            return scheme == "http" || scheme == "https"
+        }
     }
 
     /** Resume position, or the per-podcast intro skip for a fresh start. */

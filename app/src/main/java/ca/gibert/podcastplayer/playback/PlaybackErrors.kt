@@ -29,6 +29,9 @@ object PlaybackErrors {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
     )
 
+    const val STALLED = "This episode is taking too long to load. Check your connection and try again."
+    const val NOT_FOUND = "This episode couldn't be found. Try refreshing the podcast."
+
     fun isNetwork(errorCode: Int): Boolean = errorCode in NETWORK
 
     fun userMessage(errorCode: Int): String = when {

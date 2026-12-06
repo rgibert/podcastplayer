@@ -57,6 +57,11 @@ class PlayerController(
     /** User-facing playback error messages. Reported to Sentry by PlaybackService, not here. */
     val errors: SharedFlow<String> = _errors.asSharedFlow()
 
+    /** Shows a playback problem the player itself didn't raise (e.g. a stall). */
+    fun showError(message: String) {
+        _errors.tryEmit(message)
+    }
+
     private var controller: MediaController? = null
     private val connectLock = Mutex()
     private var ticker: Job? = null
