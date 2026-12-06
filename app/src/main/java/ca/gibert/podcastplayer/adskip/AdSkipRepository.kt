@@ -14,7 +14,10 @@ import ca.gibert.podcastplayer.data.db.EpisodeSegmentEntity
 import ca.gibert.podcastplayer.data.db.SegmentSource
 import ca.gibert.podcastplayer.data.db.resolve
 import ca.gibert.podcastplayer.data.settings.SettingsStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -43,6 +46,9 @@ class AdSkipRepository(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val dao = db.adSkipDao()
+
+    /** For checks started from the UI, which must not block the main thread. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun segments(episodeId: Long): Flow<List<EpisodeSegmentEntity>> = dao.observeSegments(episodeId)
 
@@ -81,14 +87,16 @@ class AdSkipRepository(
     /** The latest analysis of the episode (queued, running, failed or done), if any is known. */
     fun analysis(episodeId: Long): Flow<AnalysisStatus?> =
         WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWorkFlow(AdAnalysisWorker.workName(episodeId))
-            .map { infos -> infos.lastOrNull()?.let(AnalysisStatus::from) }
+            .getWorkInfosByTagFlow(AdAnalysisWorker.episodeTag(episodeId))
+            .map { infos -> AdAnalysisWorker.current(infos)?.let(AnalysisStatus::from) }
 
     /** Every analysis WorkManager still knows about (finished ones are kept for about a day). */
     fun analyses(): Flow<List<AnalysisJob>> =
         WorkManager.getInstance(context)
             .getWorkInfosByTagFlow(AdAnalysisWorker.TAG)
-            .map { infos ->
+            .map { all ->
+                // An episode can have several checks on record (say, a failed one and its retry).
+                val infos = all.groupBy { AdAnalysisWorker.episodeIdOf(it) }.values.mapNotNull(AdAnalysisWorker::current)
                 infos.mapNotNull { info ->
                     val id = AdAnalysisWorker.episodeIdOf(info) ?: return@mapNotNull null
                     val item = db.episodeDao().getWithPodcast(id) ?: return@mapNotNull null
@@ -98,7 +106,9 @@ class AdSkipRepository(
             }
 
     /** Checks one downloaded episode now, even if the podcast's ad skipping is off. */
-    fun check(episodeId: Long) = AdAnalysisWorker.enqueue(context, episodeId, force = true)
+    fun check(episodeId: Long) {
+        scope.launch { AdAnalysisWorker.enqueue(context, episodeId, force = true) }
+    }
 
     /** Every downloaded episode with its check state. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -122,8 +132,8 @@ class AdSkipRepository(
         var queued = 0
         for (podcastId in podcasts) {
             for (id in dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE)) {
-                val last = workManager.getWorkInfosForUniqueWorkFlow(AdAnalysisWorker.workName(id)).first().lastOrNull()
-                if (last?.state == WorkInfo.State.FAILED) continue
+                val last = AdAnalysisWorker.current(workManager.getWorkInfosByTagFlow(AdAnalysisWorker.episodeTag(id)).first())
+                if (last != null && AnalysisStatus.from(last).state == AnalysisStatus.State.FAILED) continue
                 AdAnalysisWorker.enqueue(context, id)
                 queued++
             }
@@ -534,8 +544,8 @@ data class AnalysisStatus(val state: State, val progress: Float? = null, val err
     companion object {
         fun from(info: WorkInfo): AnalysisStatus = when (info.state) {
             WorkInfo.State.RUNNING -> {
-                val p = info.progress.getFloat(AdAnalysisWorker.KEY_PROGRESS, -1f)
-                // -1: started but waiting for another episode's analysis to finish.
+                val p = info.progress.getFloat(AdAnalysisWorker.KEY_PROGRESS, 0f)
+                // -1 came from older builds: started but waiting for another episode's analysis.
                 if (p < 0f) AnalysisStatus(State.WAITING) else AnalysisStatus(State.RUNNING, p)
             }
             WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> AnalysisStatus(State.WAITING)
@@ -544,7 +554,10 @@ data class AnalysisStatus(val state: State, val progress: Float? = null, val err
                 error = info.outputData.getString(AdAnalysisWorker.KEY_ERROR) ?: "Analysis failed",
             )
             WorkInfo.State.CANCELLED -> AnalysisStatus(State.FAILED, error = "Cancelled")
-            WorkInfo.State.SUCCEEDED -> AnalysisStatus(State.DONE)
+            // Checks succeed even when they couldn't be done, so the queue keeps going.
+            WorkInfo.State.SUCCEEDED -> info.outputData.getString(AdAnalysisWorker.KEY_ERROR)
+                ?.let { AnalysisStatus(State.FAILED, error = it) }
+                ?: AnalysisStatus(State.DONE)
         }
     }
 }
