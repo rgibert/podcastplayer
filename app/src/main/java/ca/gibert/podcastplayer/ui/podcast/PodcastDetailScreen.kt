@@ -89,6 +89,7 @@ fun PodcastDetailScreen(
     var showSettings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
+    var confirmArchiveAll by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     // Persisted per podcast so the choice survives leaving the screen.
     val showArchived = settings.showArchived
@@ -125,6 +126,15 @@ fun PodcastDetailScreen(
                         onClick = {
                             menu = false
                             c.actions.markPlayed(episodes.map { it.episode.id })
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Archive all") },
+                        leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                        enabled = archivedCount < episodes.size,
+                        onClick = {
+                            menu = false
+                            confirmArchiveAll = true
                         },
                     )
                     podcast?.website?.let { site ->
@@ -215,6 +225,21 @@ fun PodcastDetailScreen(
                 showFolders = false
                 onNewFolder(podcastId)
             },
+        )
+    }
+
+    if (confirmArchiveAll) {
+        AlertDialog(
+            onDismissRequest = { confirmArchiveAll = false },
+            title = { Text("Archive all episodes?") },
+            text = { Text("Archived episodes are removed from the queue and their downloads are deleted.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmArchiveAll = false
+                    c.actions.archive(episodes.filter { !it.episode.archived }.map { it.episode.id })
+                }) { Text("Archive all") }
+            },
+            dismissButton = { TextButton(onClick = { confirmArchiveAll = false }) { Text("Cancel") } },
         )
     }
 
