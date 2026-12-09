@@ -37,6 +37,9 @@ data class PlayerUiState(
     val hasMedia: Boolean = false,
 )
 
+/** A loaded episode the user marked played, or archived when [archive]. */
+data class FinishRequest(val episodeId: Long, val archive: Boolean)
+
 /**
  * UI-side handle on the playback service, through a Media3 MediaController.
  * App-scoped so the mini player survives screen changes.
@@ -62,19 +65,20 @@ class PlayerController(
         _errors.tryEmit(message)
     }
 
-    private val _finishRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+    private val _finishRequests = MutableSharedFlow<FinishRequest>(extraBufferCapacity = 1)
 
-    /** Loaded episodes marked played; PlaybackService finishes them as if they had ended. */
-    val finishRequests: SharedFlow<Long> = _finishRequests.asSharedFlow()
+    /** Loaded episodes marked played or archived; PlaybackService finishes them and moves on to Up Next. */
+    val finishRequests: SharedFlow<FinishRequest> = _finishRequests.asSharedFlow()
 
     /**
-     * Hands [episodeId] to the playback service to finish if it's the loaded episode.
-     * Returns false when it isn't loaded (or the service isn't running): mark it played directly.
+     * Hands [episodeId] to the playback service to finish if it's the loaded episode: marked
+     * played, or [archive]d. Returns false when it isn't loaded (or the service isn't running):
+     * mark it played or archive it directly.
      */
-    fun finishIfLoaded(episodeId: Long): Boolean {
+    fun finishIfLoaded(episodeId: Long, archive: Boolean = false): Boolean {
         val s = _state.value
         if (!s.hasMedia || s.episodeId != episodeId) return false
-        return _finishRequests.subscriptionCount.value > 0 && _finishRequests.tryEmit(episodeId)
+        return _finishRequests.subscriptionCount.value > 0 && _finishRequests.tryEmit(FinishRequest(episodeId, archive))
     }
 
     private var controller: MediaController? = null
@@ -166,7 +170,12 @@ class PlayerController(
         val id = p.currentMediaItem?.mediaId?.toLongOrNull()
         _state.update {
             it.copy(
-                episodeId = id ?: it.episodeId,
+                episodeId = when {
+                    id != null -> id
+                    // The service cleared the player (Up Next ran out): nothing to show.
+                    it.hasMedia && p.mediaItemCount == 0 -> null
+                    else -> it.episodeId
+                },
                 hasMedia = p.mediaItemCount > 0,
                 isPlaying = p.isPlaying,
                 isBuffering = p.playbackState == Player.STATE_BUFFERING,
