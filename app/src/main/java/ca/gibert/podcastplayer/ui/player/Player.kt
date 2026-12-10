@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -33,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -73,11 +76,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
 import ca.gibert.podcastplayer.data.feed.Durations
+import ca.gibert.podcastplayer.data.feed.EpisodeNumbers
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.playback.PlayerUiState
 import ca.gibert.podcastplayer.playback.SleepState
 import ca.gibert.podcastplayer.ui.common.Artwork
+import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
+import ca.gibert.podcastplayer.ui.episode.ShowNotes
 import kotlinx.coroutines.flow.flowOf
 
 /** The episode the player is on (or last played), joined with its podcast. */
@@ -208,8 +214,9 @@ fun FullPlayer(
                     containerColor = Color.Transparent,
                     modifier = Modifier.weight(1f).padding(end = if (commentsFor == null) 48.dp else 0.dp),
                 ) {
-                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Now Playing") })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Up Next (${queue.size})") })
+                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Playing", maxLines = 1) })
+                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Details", maxLines = 1) })
+                    Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Up Next (${queue.size})", maxLines = 1) })
                 }
                 if (commentsFor != null) {
                     IconButton(onClick = { onCollapse(); onOpenComments(commentsFor) }) {
@@ -219,6 +226,17 @@ fun FullPlayer(
             }
 
             if (tab == 1) {
+                if (item != null) {
+                    PlayerDetails(
+                        state = state,
+                        item = item,
+                        onOpenEpisode = { onCollapse(); onOpenEpisode(item.episode.id) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                return@Column
+            }
+            if (tab == 2) {
                 UpNextList(onOpenEpisode = { onCollapse(); onOpenEpisode(it) }, modifier = Modifier.fillMaxSize())
                 return@Column
             }
@@ -298,6 +316,80 @@ fun FullPlayer(
     }
     if (showSleep) {
         ModalBottomSheet(onDismissRequest = { showSleep = false }) { SleepTimerSheetContent { showSleep = false } }
+    }
+}
+
+/**
+ * The playing episode's show notes, so chapter timestamps in the description
+ * can be tapped to jump straight there, with a compact transport bar below.
+ */
+@Composable
+private fun PlayerDetails(
+    state: PlayerUiState,
+    item: EpisodeWithPodcast,
+    onOpenEpisode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalContainer.current
+    val e = item.episode
+    val isCurrentLoaded = state.hasMedia && state.episodeId == e.id
+    Column(modifier) {
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Text(
+                e.title,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.clickable(onClickLabel = "Open episode", onClick = onOpenEpisode),
+            )
+            Text(
+                listOfNotNull(
+                    item.podcast.title,
+                    EpisodeNumbers.label(e.episodeNumber, e.seasonNumber),
+                    Formats.date(e.pubDate),
+                ).joinToString("  ·  "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(12.dp))
+            val notes = e.description.orEmpty()
+            if (notes.isBlank()) {
+                Text(
+                    "This episode has no description.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                ShowNotes(
+                    html = notes,
+                    onSeek = { ms -> if (isCurrentLoaded) c.player.seekTo(ms) else c.player.play(e.id, startPositionMs = ms) },
+                )
+            }
+        }
+        HorizontalDivider()
+        val duration = when {
+            isCurrentLoaded && state.durationMs > 0 -> state.durationMs
+            else -> (e.durationSec ?: 0L) * 1000
+        }
+        val position = if (isCurrentLoaded) state.positionMs else e.positionMs
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${Durations.format(position / 1000)} / ${Durations.format(duration / 1000)}",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            PlayPauseIcon(state, small = true) { c.player.togglePlayPause() }
+        }
     }
 }
 
