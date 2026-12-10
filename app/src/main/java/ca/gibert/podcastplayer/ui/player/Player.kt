@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -406,6 +407,16 @@ private fun PlayerDetails(
             else -> (e.durationSec ?: 0L) * 1000
         }
         val position = if (isCurrentLoaded) state.positionMs else e.positionMs
+        // Where playback is, with the episode's ads marked beneath, as on the Playing tab.
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
+            LinearProgressIndicator(
+                progress = { if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f },
+                modifier = Modifier.fillMaxWidth().height(4.dp),
+                drawStopIndicator = {},
+            )
+            Spacer(Modifier.height(3.dp))
+            AdMarkers(e.id, duration, inset = 0.dp)
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -466,9 +477,12 @@ private fun Scrubber(state: PlayerUiState, item: EpisodeWithPodcast) {
     }
 }
 
-/** Ad segments drawn as marks under the scrubber; rejected ones aren't shown. */
+/**
+ * Ad segments drawn as marks under a timeline; rejected ones aren't shown. [inset] lines
+ * the marks up with the track above (the slider's track is inset by half its thumb).
+ */
 @Composable
-private fun AdMarkers(episodeId: Long, durationMs: Long) {
+private fun AdMarkers(episodeId: Long, durationMs: Long, inset: Dp = 10.dp) {
     val c = LocalContainer.current
     val segments by remember(episodeId) { c.adSkipRepository.segments(episodeId) }
         .collectAsStateWithLifecycle(emptyList())
@@ -478,8 +492,7 @@ private fun AdMarkers(episodeId: Long, durationMs: Long) {
     Canvas(
         Modifier
             .fillMaxWidth()
-            // Line up with the slider's track, which is inset by half the thumb.
-            .padding(horizontal = 10.dp)
+            .padding(horizontal = inset)
             .height(4.dp)
             .semantics { contentDescription = "${ads.size} ads marked on the timeline" },
     ) {
