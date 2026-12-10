@@ -68,13 +68,16 @@ data class PodcastSettingsEntity(
     val autoAddToQueue: AutoAddMode = AutoAddMode.OFF,
     val notifyNewEpisodes: Boolean = true,
     val episodeSort: EpisodeSort = EpisodeSort.NEWEST_FIRST,
-    /** Whether archived episodes are listed on the podcast page. Added in DB v2. */
-    @ColumnInfo(defaultValue = "0") val showArchived: Boolean = false,
+    /**
+     * Whether played episodes are listed on the podcast page. Added in DB v2 (as "show archived";
+     * archived and played were merged in v12).
+     */
+    @ColumnInfo(name = "showArchived", defaultValue = "0") val showPlayed: Boolean = false,
     /**
      * New episodes whose title matches this regex (case-insensitive, anywhere in the title)
-     * are archived as they arrive. Null or blank means off. Added in DB v7.
+     * are marked played as they arrive. Null or blank means off. Added in DB v7 (as auto-archive).
      */
-    val autoArchiveRegex: String? = null,
+    @ColumnInfo(name = "autoArchiveRegex") val autoMarkPlayedRegex: String? = null,
     /** Commercial skipping for this podcast. Added in DB v8. */
     val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
     /**
@@ -138,7 +141,6 @@ data class EpisodeEntity(
     val playedState: PlayedState = PlayedState.UNPLAYED,
     val positionMs: Long = 0,
     val lastPlayedAt: Long? = null,
-    val archived: Boolean = false,
     val playedAt: Long? = null,
     /** From `itunes:episode` / `podcast:episode`. Added in DB v6. */
     val episodeNumber: Int? = null,

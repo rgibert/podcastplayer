@@ -24,34 +24,34 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ca.gibert.podcastplayer.data.repo.AutoArchive
+import ca.gibert.podcastplayer.data.repo.AutoMarkPlayed
 
 /**
- * Edits a podcast's auto-archive title pattern. [titles] are the podcast's unarchived episode
- * titles, used to preview the pattern and to offer archiving the existing matches on save.
+ * Edits a podcast's auto-mark-played title pattern. [titles] are the podcast's unplayed episode
+ * titles, used to preview the pattern and to offer marking the existing matches played on save.
  */
 @Composable
-fun AutoArchiveDialog(
+fun AutoMarkPlayedDialog(
     initial: String?,
     titles: List<String>,
     onDismiss: () -> Unit,
-    onSave: (pattern: String?, archiveExisting: Boolean) -> Unit,
+    onSave: (pattern: String?, markExisting: Boolean) -> Unit,
 ) {
     var pattern by remember { mutableStateOf(initial.orEmpty()) }
-    var archiveExisting by remember { mutableStateOf(false) }
-    val error = remember(pattern) { AutoArchive.error(pattern) }
+    var markExisting by remember { mutableStateOf(false) }
+    val error = remember(pattern) { AutoMarkPlayed.error(pattern) }
     val matches = remember(pattern, titles) {
-        val rule = AutoArchive.compile(pattern)
-        if (rule == null) emptyList() else titles.filter { AutoArchive.matches(rule, it) }
+        val rule = AutoMarkPlayed.compile(pattern)
+        if (rule == null) emptyList() else titles.filter { AutoMarkPlayed.matches(rule, it) }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Auto-archive") },
+        title = { Text("Auto-mark played") },
         text = {
             Column {
                 Text(
-                    "New episodes whose title matches this regular expression are archived as they " +
+                    "New episodes whose title matches this regular expression are marked played as they " +
                         "arrive, so they aren't notified, queued or downloaded. Matching ignores case.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -93,12 +93,12 @@ fun AutoArchiveDialog(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .toggleable(archiveExisting, role = Role.Checkbox) { archiveExisting = it }
+                            .toggleable(markExisting, role = Role.Checkbox) { markExisting = it }
                             .padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(checked = archiveExisting, onCheckedChange = null)
-                        Text("Also archive these ${matches.size} now", Modifier.padding(start = 8.dp))
+                        Checkbox(checked = markExisting, onCheckedChange = null)
+                        Text("Also mark these ${matches.size} played now", Modifier.padding(start = 8.dp))
                     }
                 }
             }
@@ -106,7 +106,7 @@ fun AutoArchiveDialog(
         confirmButton = {
             TextButton(
                 enabled = error == null,
-                onClick = { onSave(pattern.takeIf { it.isNotBlank() }, archiveExisting && matches.isNotEmpty()) },
+                onClick = { onSave(pattern.takeIf { it.isNotBlank() }, markExisting && matches.isNotEmpty()) },
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

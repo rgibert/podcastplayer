@@ -13,6 +13,9 @@ import ca.gibert.podcastplayer.data.repo.Library
 import ca.gibert.podcastplayer.data.settings.LibrarySort
 import ca.gibert.podcastplayer.data.settings.PlaybackEffects
 import ca.gibert.podcastplayer.youtube.YouTubeIds
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.Base64
@@ -67,9 +70,10 @@ data class BackupPodcastSettings(
     val autoAddToQueue: AutoAddMode = AutoAddMode.OFF,
     val notifyNewEpisodes: Boolean = true,
     val episodeSort: EpisodeSort = EpisodeSort.NEWEST_FIRST,
-    val showArchived: Boolean = false,
-    /** Auto-archive title regex; null (omitted) when off. */
-    val autoArchiveRegex: String? = null,
+    /** Named for archived episodes, which were merged into played. */
+    @SerialName("showArchived") val showPlayed: Boolean = false,
+    /** Auto-mark-played title regex; null (omitted) when off. Named for the auto-archive it replaced. */
+    @SerialName("autoArchiveRegex") val autoMarkPlayedRegex: String? = null,
     val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
     /** YouTube channel id; null (omitted) when off. */
     val youtubeChannelId: String? = null,
@@ -89,8 +93,8 @@ data class BackupPodcastSettings(
             autoAddToQueue = autoAddToQueue,
             notifyNewEpisodes = notifyNewEpisodes,
             episodeSort = episodeSort,
-            showArchived = showArchived,
-            autoArchiveRegex = autoArchiveRegex?.takeIf { it.isNotBlank() },
+            showPlayed = showPlayed,
+            autoMarkPlayedRegex = autoMarkPlayedRegex?.takeIf { it.isNotBlank() },
             adSkipMode = adSkipMode,
             youtubeChannelId = youtubeChannelId?.takeIf(YouTubeIds::isChannelId),
             youtubeChannelTitle = youtubeChannelTitle.takeIf { youtubeChannelId != null },
@@ -109,8 +113,8 @@ data class BackupPodcastSettings(
             autoAddToQueue = s.autoAddToQueue,
             notifyNewEpisodes = s.notifyNewEpisodes,
             episodeSort = s.episodeSort,
-            showArchived = s.showArchived,
-            autoArchiveRegex = s.autoArchiveRegex?.takeIf { it.isNotBlank() },
+            showPlayed = s.showPlayed,
+            autoMarkPlayedRegex = s.autoMarkPlayedRegex?.takeIf { it.isNotBlank() },
             adSkipMode = s.adSkipMode,
             youtubeChannelId = s.youtubeChannelId,
             youtubeChannelTitle = s.youtubeChannelTitle,
@@ -190,6 +194,7 @@ data class BackupLibrary(
     val folderOrder: Map<String, Int> = emptyMap(),
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class BackupEpisode(
     val feedUrl: String,
@@ -199,7 +204,11 @@ data class BackupEpisode(
     val positionMs: Long = 0,
     val lastPlayedAt: Long? = null,
     val playedAt: Long? = null,
-    val archived: Boolean = false,
+    /**
+     * Only read, from backups made before archived was merged into played: an archived episode
+     * is restored as played. Never written.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val archived: Boolean = false,
     /** A YouTube link the user chose (or removed), or one matched from the channel. Absent when none. */
     val youtubeLinkSource: YouTubeLinkSource? = null,
     val youtubeVideoId: String? = null,
@@ -216,7 +225,6 @@ data class BackupEpisode(
             positionMs = e.positionMs,
             lastPlayedAt = e.lastPlayedAt,
             playedAt = e.playedAt,
-            archived = e.archived,
             youtubeLinkSource = e.youtubeLinkSource,
             youtubeVideoId = e.youtubeVideoId,
         )
@@ -291,7 +299,8 @@ object BackupCodec {
 
     /**
      * Whether a backed-up episode state should replace the local one: when the local episode
-     * is untouched, or the backup's change is newer. Archived is handled separately (OR-ed).
+     * is untouched, or the backup's change is newer. An old backup's archived is handled separately
+     * (it marks the episode played whichever side is newer, as archiving used to stick).
      */
     fun backupWins(local: EpisodeEntity, backup: BackupEpisode): Boolean {
         val localUntouched = local.playedState == PlayedState.UNPLAYED && local.positionMs == 0L

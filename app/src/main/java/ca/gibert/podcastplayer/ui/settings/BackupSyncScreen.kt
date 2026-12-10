@@ -158,7 +158,7 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
         ) {
             SectionTitle("Backup file")
             Text(
-                "Saves subscriptions, folders, Up Next and every episode's progress, played and archived " +
+                "Saves subscriptions, folders, Up Next and every episode's progress and played " +
                     "state to one file. Put it in Google Drive, Nextcloud or a synced folder to keep it off the phone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -193,7 +193,7 @@ fun BackupSyncScreen(snackbar: SnackbarHostState, onBack: () -> Unit) {
             SectionTitle("Sync")
             Text(
                 "Keeps subscriptions and listening progress in step with other devices and apps (such as " +
-                    "AntennaPod) through a free gPodder server or your Nextcloud. Archived state stays in the backup file.",
+                    "AntennaPod) through a free gPodder server or your Nextcloud.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

@@ -15,7 +15,7 @@ interface PodcastDao {
         """
         SELECT p.*, (
             SELECT COUNT(*) FROM episodes e
-            WHERE e.podcastId = p.id AND e.playedState != 'PLAYED' AND e.archived = 0
+            WHERE e.podcastId = p.id AND e.playedState != 'PLAYED'
         ) AS unplayedCount, pf.folderId AS folderId
         FROM podcasts p
         LEFT JOIN podcast_folders pf ON pf.podcastId = p.id
@@ -85,14 +85,14 @@ interface EpisodeDao {
     @Query(
         """
         SELECT * FROM episodes
-        WHERE playedState != 'PLAYED' AND archived = 0 AND pubDate >= :since
+        WHERE playedState != 'PLAYED' AND pubDate >= :since
         ORDER BY pubDate DESC
         """,
     )
     fun observeNewReleases(since: Long): Flow<List<EpisodeWithPodcast>>
 
     @Transaction
-    @Query("SELECT * FROM episodes WHERE playedState = 'IN_PROGRESS' AND archived = 0 ORDER BY lastPlayedAt DESC")
+    @Query("SELECT * FROM episodes WHERE playedState = 'IN_PROGRESS' ORDER BY lastPlayedAt DESC")
     fun observeInProgress(): Flow<List<EpisodeWithPodcast>>
 
     @Transaction
@@ -105,8 +105,8 @@ interface EpisodeDao {
     )
     fun observeDownloads(): Flow<List<EpisodeWithPodcast>>
 
-    @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND archived = 0")
-    suspend fun unarchivedForPodcast(podcastId: Long): List<EpisodeEntity>
+    @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND playedState != 'PLAYED'")
+    suspend fun notPlayedForPodcast(podcastId: Long): List<EpisodeEntity>
 
     @Query("SELECT id FROM episodes WHERE podcastId = :podcastId")
     suspend fun idsForPodcast(podcastId: Long): List<Long>
@@ -189,13 +189,13 @@ interface EpisodeDao {
     suspend fun byEnclosure(podcastId: Long, url: String): EpisodeEntity?
 
     /** Episodes whose state differs from a fresh, untouched episode (for backup and the first sync). */
-    @Query("SELECT * FROM episodes WHERE playedState != 'UNPLAYED' OR archived = 1 OR positionMs > 0")
+    @Query("SELECT * FROM episodes WHERE playedState != 'UNPLAYED' OR positionMs > 0")
     suspend fun touched(): List<EpisodeEntity>
 
     @Query(
         """
         UPDATE episodes SET playedState = :state, positionMs = :positionMs, lastPlayedAt = :lastPlayedAt,
-            playedAt = :playedAt, archived = :archived
+            playedAt = :playedAt
         WHERE id = :id
         """,
     )
@@ -205,11 +205,7 @@ interface EpisodeDao {
         positionMs: Long,
         lastPlayedAt: Long?,
         playedAt: Long?,
-        archived: Boolean,
     )
-
-    @Query("UPDATE episodes SET archived = :archived WHERE id IN (:ids)")
-    suspend fun setArchived(ids: List<Long>, archived: Boolean)
 
     @Query(
         """

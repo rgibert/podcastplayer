@@ -37,9 +37,6 @@ data class PlayerUiState(
     val hasMedia: Boolean = false,
 )
 
-/** A loaded episode the user marked played, or archived when [archive]. */
-data class FinishRequest(val episodeId: Long, val archive: Boolean)
-
 /**
  * UI-side handle on the playback service, through a Media3 MediaController.
  * App-scoped so the mini player survives screen changes.
@@ -65,20 +62,20 @@ class PlayerController(
         _errors.tryEmit(message)
     }
 
-    private val _finishRequests = MutableSharedFlow<FinishRequest>(extraBufferCapacity = 1)
+    private val _finishRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
 
-    /** Loaded episodes marked played or archived; PlaybackService finishes them and moves on to Up Next. */
-    val finishRequests: SharedFlow<FinishRequest> = _finishRequests.asSharedFlow()
+    /** Loaded episodes marked played; PlaybackService finishes them and moves on to Up Next. */
+    val finishRequests: SharedFlow<Long> = _finishRequests.asSharedFlow()
 
     /**
-     * Hands [episodeId] to the playback service to finish if it's the loaded episode: marked
-     * played, or [archive]d. Returns false when it isn't loaded (or the service isn't running):
-     * mark it played or archive it directly.
+     * Hands [episodeId] to the playback service to mark played and move on from if it's the
+     * loaded episode. Returns false when it isn't loaded (or the service isn't running): mark it
+     * played directly.
      */
-    fun finishIfLoaded(episodeId: Long, archive: Boolean = false): Boolean {
+    fun finishIfLoaded(episodeId: Long): Boolean {
         val s = _state.value
         if (!s.hasMedia || s.episodeId != episodeId) return false
-        return _finishRequests.subscriptionCount.value > 0 && _finishRequests.tryEmit(FinishRequest(episodeId, archive))
+        return _finishRequests.subscriptionCount.value > 0 && _finishRequests.tryEmit(episodeId)
     }
 
     private var controller: MediaController? = null

@@ -24,7 +24,8 @@ enum class AutoDelete(val afterMs: Long?) {
     AFTER_7D(7L * 24 * 60 * 60 * 1000),
 }
 
-enum class SwipeAction { NONE, PLAY_NEXT, PLAY_LAST, ARCHIVE, DOWNLOAD }
+/** [TOGGLE_PLAYED] marks an episode played, or unplayed when it already is. */
+enum class SwipeAction { NONE, PLAY_NEXT, PLAY_LAST, TOGGLE_PLAYED, DOWNLOAD }
 
 /** MANUAL is the custom order set by dragging tiles (stored in the `library_order` table). */
 enum class LibrarySort { NAME, DATE_ADDED, LATEST_EPISODE, MANUAL }
@@ -45,8 +46,6 @@ data class AppSettings(
     val effects: PlaybackEffects = PlaybackEffects(),
     val playedThresholdSec: Int = 30,
     val autoPlayQueue: Boolean = true,
-    /** Archive episodes as soon as they're marked played (finished, marked by hand, or synced). */
-    val archivePlayed: Boolean = true,
     val shakeToExtendSleep: Boolean = true,
     val wifiOnlyDownloads: Boolean = true,
     val chargingOnlyDownloads: Boolean = false,
@@ -55,7 +54,7 @@ data class AppSettings(
     val refreshIntervalHours: Int = 3,
     val newEpisodeNotifications: Boolean = true,
     val swipeStartToEnd: SwipeAction = SwipeAction.PLAY_LAST,
-    val swipeEndToStart: SwipeAction = SwipeAction.ARCHIVE,
+    val swipeEndToStart: SwipeAction = SwipeAction.TOGGLE_PLAYED,
     val librarySort: LibrarySort = LibrarySort.LATEST_EPISODE,
     val libraryGridSize: LibraryGridSize = LibraryGridSize.LARGE,
     val lastEpisodeId: Long? = null,
@@ -84,7 +83,6 @@ class SettingsStore(context: Context) {
             prefs[BOOST] = next.effects.volumeBoost
             prefs[PLAYED_THRESHOLD] = next.playedThresholdSec
             prefs[AUTOPLAY] = next.autoPlayQueue
-            prefs[ARCHIVE_PLAYED] = next.archivePlayed
             prefs[SHAKE] = next.shakeToExtendSleep
             prefs[WIFI_ONLY] = next.wifiOnlyDownloads
             prefs[CHARGING_ONLY] = next.chargingOnlyDownloads
@@ -114,7 +112,6 @@ class SettingsStore(context: Context) {
             ),
             playedThresholdSec = this[PLAYED_THRESHOLD] ?: d.playedThresholdSec,
             autoPlayQueue = this[AUTOPLAY] ?: d.autoPlayQueue,
-            archivePlayed = this[ARCHIVE_PLAYED] ?: d.archivePlayed,
             shakeToExtendSleep = this[SHAKE] ?: d.shakeToExtendSleep,
             wifiOnlyDownloads = this[WIFI_ONLY] ?: d.wifiOnlyDownloads,
             chargingOnlyDownloads = this[CHARGING_ONLY] ?: d.chargingOnlyDownloads,
@@ -122,8 +119,8 @@ class SettingsStore(context: Context) {
             autoDelete = enumOr(this[AUTO_DELETE], d.autoDelete),
             refreshIntervalHours = this[REFRESH_HOURS] ?: d.refreshIntervalHours,
             newEpisodeNotifications = this[NOTIFY] ?: d.newEpisodeNotifications,
-            swipeStartToEnd = enumOr(this[SWIPE_START], d.swipeStartToEnd),
-            swipeEndToStart = enumOr(this[SWIPE_END], d.swipeEndToStart),
+            swipeStartToEnd = swipeOr(this[SWIPE_START], d.swipeStartToEnd),
+            swipeEndToStart = swipeOr(this[SWIPE_END], d.swipeEndToStart),
             librarySort = enumOr(this[LIBRARY_SORT], d.librarySort),
             libraryGridSize = enumOr(this[LIBRARY_GRID_SIZE], legacyGridSize(this[LEGACY_LIBRARY_GRID_SIZE]) ?: d.libraryGridSize),
             lastEpisodeId = this[LAST_EPISODE],
@@ -141,6 +138,10 @@ class SettingsStore(context: Context) {
         else -> null
     }
 
+    /** "ARCHIVE" was saved before archived was merged into played. */
+    private fun swipeOr(name: String?, default: SwipeAction): SwipeAction =
+        if (name == "ARCHIVE") SwipeAction.TOGGLE_PLAYED else enumOr(name, default)
+
     private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
         name?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
 
@@ -153,7 +154,6 @@ class SettingsStore(context: Context) {
         val BOOST = booleanPreferencesKey("volume_boost")
         val PLAYED_THRESHOLD = intPreferencesKey("played_threshold_sec")
         val AUTOPLAY = booleanPreferencesKey("autoplay_queue")
-        val ARCHIVE_PLAYED = booleanPreferencesKey("archive_played")
         val SHAKE = booleanPreferencesKey("shake_extend_sleep")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val CHARGING_ONLY = booleanPreferencesKey("charging_only_downloads")

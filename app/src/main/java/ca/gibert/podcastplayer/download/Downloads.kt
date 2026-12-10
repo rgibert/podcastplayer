@@ -183,7 +183,7 @@ class Downloads(
     }
 
     /**
-     * Batch version of [delete] for bulk actions (archiving or marking hundreds of episodes).
+     * Batch version of [delete] for bulk actions (marking hundreds of episodes played, say).
      * Only episodes that actually have a download are touched, the folder is listed once, and
      * the rows go in one transaction: deleting them one by one invalidated every open episode
      * list once per episode, and the re-queries starved the screen navigated back to.

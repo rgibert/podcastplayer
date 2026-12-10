@@ -25,13 +25,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -104,7 +102,7 @@ fun EpisodeList(
     val ctx = rememberEpisodeListContext()
     var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     // Selection survives bulk actions; episodes an action removed from this
-    // list (e.g. archived) simply drop out of the visible selection.
+    // list (e.g. marked played) simply drop out of the visible selection.
     val visibleIds = remember(episodes) { episodes.mapTo(HashSet()) { it.episode.id } }
     val selected = selectedIds.filter { it in visibleIds }
     val selectedSet = selected.toSet()
@@ -125,7 +123,6 @@ fun EpisodeList(
                         BulkAction.DOWNLOAD -> c.actions.download(ids)
                         BulkAction.MARK_PLAYED -> c.actions.markPlayed(ids)
                         BulkAction.MARK_UNPLAYED -> c.actions.markUnplayed(ids)
-                        BulkAction.ARCHIVE -> c.actions.archive(ids)
                     }
                 },
             )
@@ -151,7 +148,7 @@ fun EpisodeList(
                     onPlayPause = {
                         if (ctx.playingId == id && ctx.isPlaying) c.player.pause() else c.actions.play(id)
                     },
-                    onSwipe = { action -> c.actions.swipe(action, id, item.episode.archived) },
+                    onSwipe = { action -> c.actions.swipe(action, id, item.episode.playedState == PlayedState.PLAYED) },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
@@ -166,7 +163,6 @@ private enum class BulkAction(val label: String, val icon: ImageVector) {
     DOWNLOAD("Download", Icons.Outlined.Download),
     MARK_PLAYED("Mark played", Icons.Outlined.CheckCircle),
     MARK_UNPLAYED("Mark unplayed", Icons.Outlined.RadioButtonUnchecked),
-    ARCHIVE("Archive", Icons.Outlined.Archive),
 }
 
 @Composable
@@ -222,7 +218,7 @@ private fun SwipeableEpisodeRow(
             SwipeBackground(
                 action,
                 alignEnd = state.dismissDirection == SwipeToDismissBoxValue.EndToStart,
-                archived = item.episode.archived,
+                played = item.episode.playedState == PlayedState.PLAYED,
             )
         },
     ) {
@@ -241,13 +237,13 @@ private fun SwipeableEpisodeRow(
 }
 
 @Composable
-private fun SwipeBackground(action: SwipeAction, alignEnd: Boolean, archived: Boolean) {
+private fun SwipeBackground(action: SwipeAction, alignEnd: Boolean, played: Boolean) {
     val (label, icon, color) = when (action) {
         SwipeAction.PLAY_NEXT -> Triple("Play next", Icons.Outlined.VerticalAlignTop, MaterialTheme.colorScheme.primaryContainer)
         SwipeAction.PLAY_LAST -> Triple("Play last", Icons.AutoMirrored.Filled.PlaylistAdd, MaterialTheme.colorScheme.primaryContainer)
-        SwipeAction.ARCHIVE ->
-            if (archived) Triple("Unarchive", Icons.Outlined.Unarchive, MaterialTheme.colorScheme.secondaryContainer)
-            else Triple("Archive", Icons.Outlined.Archive, MaterialTheme.colorScheme.secondaryContainer)
+        SwipeAction.TOGGLE_PLAYED ->
+            if (played) Triple("Mark unplayed", Icons.Outlined.RadioButtonUnchecked, MaterialTheme.colorScheme.secondaryContainer)
+            else Triple("Mark played", Icons.Outlined.CheckCircle, MaterialTheme.colorScheme.secondaryContainer)
         SwipeAction.DOWNLOAD -> Triple("Download", Icons.Outlined.Download, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f))
         SwipeAction.NONE -> Triple("", null, Color.Transparent)
     }
@@ -278,8 +274,7 @@ fun EpisodeRow(
     onPlayPause: () -> Unit,
 ) {
     val e = item.episode
-    // Played and archived episodes are both "done", so they share the dimmed look.
-    val played = e.playedState == PlayedState.PLAYED || e.archived
+    val played = e.playedState == PlayedState.PLAYED
     val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.background
     Row(
         Modifier
@@ -343,7 +338,6 @@ fun EpisodeStatusLine(item: EpisodeWithPodcast, isQueued: Boolean) {
             }
             dl?.status == DownloadStatus.FAILED -> Icon(Icons.Outlined.ErrorOutline, "Download failed", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
         }
-        if (e.archived) Icon(Icons.Outlined.Archive, "Archived", Modifier.size(14.dp), tint = muted)
         if (isQueued) Icon(Icons.Outlined.PlaylistAddCheck, "In Up Next", Modifier.size(14.dp), tint = muted)
         val text = when (e.playedState) {
             PlayedState.PLAYED -> "Played"
