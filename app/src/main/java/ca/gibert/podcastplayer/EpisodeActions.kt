@@ -17,7 +17,11 @@ class EpisodeActions(private val c: AppContainer) {
         if (rest.isNotEmpty()) c.podcasts.markPlayed(rest)
     }
     fun markUnplayed(ids: List<Long>) = launch { c.podcasts.markUnplayed(ids) }
-    fun archive(ids: List<Long>) = launch { c.podcasts.archive(ids) }
+    /** The loaded episode is archived by the player, so it moves on to Up Next first. */
+    fun archive(ids: List<Long>) = launch {
+        val rest = ids.filterNot { c.player.finishIfLoaded(it, archive = true) }
+        if (rest.isNotEmpty()) c.podcasts.archive(rest)
+    }
     fun unarchive(ids: List<Long>) = launch { c.podcasts.unarchive(ids) }
 
     /** [archived] makes the archive swipe toggle, so it unarchives an already-archived episode. */
