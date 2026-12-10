@@ -46,12 +46,12 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 ### 3.2 Library
 - **FR-7** Podcasts tab: grid of subscribed shows, with an unplayed-count badge. Sort by name, date added, latest episode, or a custom order.
 - **FR-7a** Hold a tile (show or folder) and drag it to reorder the grid; shows inside a folder reorder the same way on the folder's page. Dropping saves a custom order and, if another sort was selected, switches the library to "Custom" while keeping everything else where it was. Shows and folders added later appear first until moved. Moving a show into or out of a folder puts it first at its new level. With TalkBack, each tile offers "Move earlier" / "Move later" actions.
-- **FR-8** Podcast detail: header with artwork-tinted background, description, settings cog, episode list. Archived episodes are hidden by default; a "Show/Hide archived" toggle (under the header and in the overflow menu) reveals them, remembered per podcast.
-- **FR-9** Episode states: unplayed, in progress (progress bar), played, archived.
-- **FR-10** Episode actions: play, add to Up Next (top or bottom), download or delete download, mark played/unplayed, archive. Long-press for multi-select.
-- **FR-11** Swipe actions on episode rows. Each direction is configurable: play next / play last / archive / download / nothing.
+- **FR-8** Podcast detail: header with artwork-tinted background, description, settings cog, episode list. Played episodes are hidden by default; a "Show/Hide played" toggle (under the header and in the overflow menu) reveals them, remembered per podcast.
+- **FR-9** Episode states: unplayed, in progress (progress bar), played. (An earlier separate "archived" state was merged into played in DB v12.)
+- **FR-10** Episode actions: play, add to Up Next (top or bottom), download or delete download, mark played/unplayed. Long-press for multi-select.
+- **FR-11** Swipe actions on episode rows. Each direction is configurable: play next / play last / mark played (or unplayed, if it already is) / download / nothing.
 - **FR-12** Episode detail: show notes rendered as HTML, links clickable, `hh:mm:ss` timestamps seek the player.
-- **FR-13** "New Releases" view: unplayed, unarchived episodes from the last 14 days across all shows.
+- **FR-13** "New Releases" view: unplayed episodes from the last 14 days across all shows.
 - **FR-14** "In Progress" and "Downloads" views.
 - **FR-14a** Folders group podcasts in the Podcasts grid. A folder has a name and one of 10 colours, and each podcast is in at most one folder. Folder tiles show a 2×2 mosaic of the first shows inside, the name, and the summed unplayed count. Shows in a folder appear only inside it.
 - **FR-14b** Folders sort alongside shows with the library's sort order: by name, by when the folder was created, by the newest episode of any show inside, or by the custom order. Shows inside a folder use the same order.
@@ -132,9 +132,9 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 
 **Podcast**: id, feedUrl (unique), title, author, description, artworkUrl, website, subscribedAt, lastRefreshedAt, etag, lastModified, latestEpisodeAt
 
-**PodcastSettings**: podcastId (PK/FK), effectsOverride, speed, trimSilence, volumeBoost, skipIntroSec, skipOutroSec, autoDownload, autoAddToQueue (OFF/TOP/BOTTOM), notifyNewEpisodes, episodeSort, showArchived
+**PodcastSettings**: podcastId (PK/FK), effectsOverride, speed, trimSilence, volumeBoost, skipIntroSec, skipOutroSec, autoDownload, autoAddToQueue (OFF/TOP/BOTTOM), notifyNewEpisodes, episodeSort, showPlayed (column `showArchived`)
 
-**Episode**: id, podcastId (FK), guid, title, description (HTML), pubDate, durationSec, enclosureUrl, enclosureType, enclosureLength, imageUrl?, playedState (UNPLAYED/IN_PROGRESS/PLAYED), positionMs, lastPlayedAt, archived, playedAt?
+**Episode**: id, podcastId (FK), guid, title, description (HTML), pubDate, durationSec, enclosureUrl, enclosureType, enclosureLength, imageUrl?, playedState (UNPLAYED/IN_PROGRESS/PLAYED), positionMs, lastPlayedAt, playedAt?
 
 **Download**: episodeId (PK/FK), status (QUEUED/RUNNING/DONE/FAILED/CANCELLED), localPath, bytesDownloaded, totalBytes, etag?, attempts, errorMessage?, workId, completedAt
 

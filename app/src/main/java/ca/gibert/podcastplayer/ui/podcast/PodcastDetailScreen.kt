@@ -18,9 +18,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +58,8 @@ import ca.gibert.podcastplayer.data.db.resolve
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.ui.settings.adSkipLabel
 import ca.gibert.podcastplayer.data.db.AutoAddMode
+import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
+import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.db.EpisodeSort
 import ca.gibert.podcastplayer.data.db.PodcastEntity
 import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
@@ -96,18 +99,18 @@ fun PodcastDetailScreen(
     var showSettings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
-    var confirmArchiveAll by remember { mutableStateOf(false) }
+    var confirmMarkAllPlayed by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
-    var editAutoArchive by remember { mutableStateOf(false) }
+    var editAutoMarkPlayed by remember { mutableStateOf(false) }
     var editYouTube by remember { mutableStateOf(false) }
     // Persisted per podcast so the choice survives leaving the screen.
-    val showArchived = settings.showArchived
-    fun setShowArchived(show: Boolean) {
-        scope.launch { c.podcasts.updateSettings(settings.copy(showArchived = show)) }
+    val showPlayed = settings.showPlayed
+    fun setShowPlayed(show: Boolean) {
+        scope.launch { c.podcasts.updateSettings(settings.copy(showPlayed = show)) }
     }
 
-    val visible = remember(episodes, showArchived) { episodes.filter { showArchived || !it.episode.archived } }
-    val archivedCount = remember(episodes) { episodes.count { it.episode.archived } }
+    val visible = remember(episodes, showPlayed) { episodes.filter { showPlayed || !it.isPlayed() } }
+    val playedCount = remember(episodes) { episodes.count { it.isPlayed() } }
 
     ScreenScaffold(
         title = podcast?.title ?: "",
@@ -120,30 +123,23 @@ fun PodcastDetailScreen(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text(if (showArchived) "Hide archived" else "Show archived") },
+                        text = { Text(if (showPlayed) "Hide played" else "Show played") },
                         leadingIcon = {
-                            Icon(if (showArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, contentDescription = null)
+                            Icon(if (showPlayed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, contentDescription = null)
                         },
-                        enabled = archivedCount > 0 || showArchived,
+                        enabled = playedCount > 0 || showPlayed,
                         onClick = {
                             menu = false
-                            setShowArchived(!showArchived)
+                            setShowPlayed(!showPlayed)
                         },
                     )
                     DropdownMenuItem(
                         text = { Text("Mark all played") },
+                        leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null) },
+                        enabled = playedCount < episodes.size,
                         onClick = {
                             menu = false
-                            c.actions.markPlayed(episodes.map { it.episode.id })
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Archive all") },
-                        leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
-                        enabled = archivedCount < episodes.size,
-                        onClick = {
-                            menu = false
-                            confirmArchiveAll = true
+                            confirmMarkAllPlayed = true
                         },
                     )
                     podcast?.website?.let { site ->
@@ -210,15 +206,15 @@ fun PodcastDetailScreen(
                 showArtwork = false,
                 header = {
                     item(key = "header") { podcast?.let { PodcastHeader(it, episodes.size) } }
-                    if (archivedCount > 0) {
-                        item(key = "archived-toggle") {
-                            ArchivedToggleRow(archivedCount, showArchived) { setShowArchived(!showArchived) }
+                    if (playedCount > 0) {
+                        item(key = "played-toggle") {
+                            PlayedToggleRow(playedCount, showPlayed) { setShowPlayed(!showPlayed) }
                         }
                     }
-                    if (visible.isEmpty() && archivedCount > 0) {
-                        item(key = "all-archived") {
+                    if (visible.isEmpty() && playedCount > 0) {
+                        item(key = "all-played") {
                             Text(
-                                "All episodes are archived",
+                                "All episodes are played",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -235,7 +231,7 @@ fun PodcastDetailScreen(
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
             PodcastSettingsSheet(
                 settings,
-                onEditAutoArchive = { editAutoArchive = true },
+                onEditAutoMarkPlayed = { editAutoMarkPlayed = true },
                 onEditYouTube = { editYouTube = true },
             ) { updated ->
                 val before = settings.adSkipMode
@@ -261,19 +257,22 @@ fun PodcastDetailScreen(
         )
     }
 
-    if (editAutoArchive) {
-        val titles = remember(episodes) { episodes.filter { !it.episode.archived }.map { it.episode.title } }
-        AutoArchiveDialog(
-            initial = settings.autoArchiveRegex,
+    if (editAutoMarkPlayed) {
+        val titles = remember(episodes) { episodes.filterNot { it.isPlayed() }.map { it.episode.title } }
+        AutoMarkPlayedDialog(
+            initial = settings.autoMarkPlayedRegex,
             titles = titles,
-            onDismiss = { editAutoArchive = false },
-            onSave = { pattern, archiveExisting ->
-                editAutoArchive = false
+            onDismiss = { editAutoMarkPlayed = false },
+            onSave = { pattern, markExisting ->
+                editAutoMarkPlayed = false
                 scope.launch {
-                    c.podcasts.updateSettings(settings.copy(autoArchiveRegex = pattern))
-                    if (archiveExisting) {
-                        val n = c.podcasts.archiveMatching(podcastId, pattern)
-                        if (n > 0) snackbar.showSnackbar("Archived $n episode${if (n == 1) "" else "s"}")
+                    c.podcasts.updateSettings(settings.copy(autoMarkPlayedRegex = pattern))
+                    if (markExisting) {
+                        val ids = c.podcasts.unplayedMatching(podcastId, pattern)
+                        if (ids.isNotEmpty()) {
+                            c.actions.markPlayed(ids)
+                            snackbar.showSnackbar("Marked ${ids.size} episode${if (ids.size == 1) "" else "s"} played")
+                        }
                     }
                 }
             },
@@ -291,18 +290,18 @@ fun PodcastDetailScreen(
         )
     }
 
-    if (confirmArchiveAll) {
+    if (confirmMarkAllPlayed) {
         AlertDialog(
-            onDismissRequest = { confirmArchiveAll = false },
-            title = { Text("Archive all episodes?") },
-            text = { Text("Archived episodes are removed from the queue and their downloads are deleted.") },
+            onDismissRequest = { confirmMarkAllPlayed = false },
+            title = { Text("Mark all episodes played?") },
+            text = { Text("Played episodes are removed from Up Next and hidden here unless you show them.") },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmArchiveAll = false
-                    c.actions.archive(episodes.filter { !it.episode.archived }.map { it.episode.id })
-                }) { Text("Archive all") }
+                    confirmMarkAllPlayed = false
+                    c.actions.markPlayed(episodes.filterNot { it.isPlayed() }.map { it.episode.id })
+                }) { Text("Mark all played") }
             },
-            dismissButton = { TextButton(onClick = { confirmArchiveAll = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmMarkAllPlayed = false }) { Text("Cancel") } },
         )
     }
 
@@ -325,20 +324,22 @@ fun PodcastDetailScreen(
     }
 }
 
+private fun EpisodeWithPodcast.isPlayed() = episode.playedState == PlayedState.PLAYED
+
 /** Sits just under the header so the toggle is reachable without scrolling the whole list. */
 @Composable
-private fun ArchivedToggleRow(archivedCount: Int, showArchived: Boolean, onToggle: () -> Unit) {
+private fun PlayedToggleRow(playedCount: Int, showPlayed: Boolean, onToggle: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "$archivedCount archived",
+            "$playedCount played",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onToggle) { Text(if (showArchived) "Hide archived" else "Show archived") }
+        TextButton(onClick = onToggle) { Text(if (showPlayed) "Hide played" else "Show played") }
     }
     HorizontalDivider()
 }
@@ -386,7 +387,7 @@ private fun PodcastHeader(podcast: PodcastEntity, episodeCount: Int) {
 @Composable
 private fun PodcastSettingsSheet(
     s: PodcastSettingsEntity,
-    onEditAutoArchive: () -> Unit,
+    onEditAutoMarkPlayed: () -> Unit,
     onEditYouTube: () -> Unit,
     onChange: (PodcastSettingsEntity) -> Unit,
 ) {
@@ -460,9 +461,9 @@ private fun PodcastSettingsSheet(
         ) { onChange(s.copy(autoAddToQueue = it)) }
         SwitchRow("Notifications", s.notifyNewEpisodes) { onChange(s.copy(notifyNewEpisodes = it)) }
         ClickRow(
-            "Auto-archive titles matching",
-            subtitle = s.autoArchiveRegex?.takeIf { it.isNotBlank() } ?: "Off",
-            onClick = onEditAutoArchive,
+            "Auto-mark played titles matching",
+            subtitle = s.autoMarkPlayedRegex?.takeIf { it.isNotBlank() } ?: "Off",
+            onClick = onEditAutoMarkPlayed,
         )
 
         SectionTitle("YouTube")

@@ -3,11 +3,11 @@ package ca.gibert.podcastplayer.data.repo
 import java.util.regex.PatternSyntaxException
 
 /**
- * Per-podcast "auto-archive episodes whose title matches" rule. The pattern is a regular
+ * Per-podcast "mark episodes played as they arrive when their title matches" rule. The pattern is a regular
  * expression matched case-insensitively anywhere in the title (so a plain word works too);
  * anchors like `^` and `$` and inline flags like `(?-i)` are available for finer control.
  */
-object AutoArchive {
+object AutoMarkPlayed {
     /** The compiled rule, or null when [pattern] is blank or not a valid regex (rule off). */
     fun compile(pattern: String?): Regex? {
         if (pattern.isNullOrBlank()) return null

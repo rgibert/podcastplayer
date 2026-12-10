@@ -10,7 +10,6 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
 |---|---|
 | Phase A | Automatic JSON backup to a file the user picks (Storage Access Framework). No server. |
 | Phase B | Live sync over the gPodder sync API: any gPodder-compatible server, or Nextcloud with the GPodder Sync app |
-| Archived state | Not in the gPodder protocol. It is kept in the Phase A backup file only |
 | Conflicts | Newest change wins, per episode, compared at second precision |
 | Credentials | Private SharedPreferences (`android:allowBackup="false"` keeps them on the device). Never logged or sent to Sentry |
 | Monitoring | Failures go through `ErrorReports.handled` with `feature` = `backup` or `sync`; host only, no URLs or usernames |
@@ -24,7 +23,7 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
 - **BK-5** Backup contents (JSON, `formatVersion` 1):
   - subscriptions: feed URL, title, subscribed-at, per-podcast settings
   - folders and folder membership (by feed URL)
-  - episode state for every episode that isn't untouched: feed URL, GUID, enclosure URL, played state, position, last-played-at, played-at, **archived**
+  - episode state for every episode that isn't untouched: feed URL, GUID, enclosure URL, played state, position, last-played-at, played-at (backups made before archived was merged into played may also carry `archived`, restored as played)
   - not Up Next: the queue is listening-in-progress state and isn't backed up (older files' `upNext` is ignored)
   - the global Skip ads setting (see v3), restored only onto an install still on Off
   - the ad catalog (see v3): "Not an ad" entries and up to 2 MB of known ads, merged on restore
@@ -32,7 +31,7 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
 - **BK-6** Restore rules:
   - Missing subscriptions are subscribed (feed fetched); failures are listed afterwards, like OPML import.
   - Episodes match by (feed URL, GUID), falling back to enclosure URL. Episodes not in the current feed are skipped.
-  - The backup's episode state replaces the local one when the backup is newer, or the local episode is untouched. Archived is OR-ed.
+  - The backup's episode state replaces the local one when the backup is newer, or the local episode is untouched. An old backup's `archived` marks the episode played regardless.
   - Folders match by name; missing ones are created. Per-podcast settings are applied only to podcasts the restore subscribed.
   - The custom library order is restored only when the backup used it and the local library has no custom order of its own (a new install, or one never reordered); the sort then switches to Custom. Shows and folders the backup doesn't place show first. Otherwise the local order and sort are kept.
 - **BK-7** When sync (Phase B) is on, subscriptions added by a restore are synced like any other subscribe. Restored episode state is **not** synced, so an old backup can't overwrite newer progress on the server.
@@ -53,7 +52,6 @@ This revises the v1 scope decision "Sync / accounts: None". Everything still wor
 | Pause, stop or switch episode with progress | `play` with `started`, `position`, `total` (seconds) |
 | Mark played (manually or by finishing) | `play` with `position` = `total` |
 | Mark unplayed | `new` |
-| Archive / unarchive | not synced (backup file only) |
 
 - **SY-5** Local changes are recorded in an outbox table, coalesced to the latest change per episode and per feed. Recording happens only while a sync service is configured.
 - **SY-6** Periodic progress saves during playback (every 10 s) are **not** recorded; only pause/stop/switch and played/unplayed are.
@@ -75,4 +73,4 @@ Migration 3→4 creates both tables. Sync settings, credentials, device id and `
 
 ## 5. Out of scope
 
-Syncing archived state, Up Next or per-podcast settings over gPodder; our own sync server; end-to-end encryption of the backup file; multiple backup generations (rely on the storage provider's versioning).
+Syncing Up Next or per-podcast settings over gPodder; our own sync server; end-to-end encryption of the backup file; multiple backup generations (rely on the storage provider's versioning).

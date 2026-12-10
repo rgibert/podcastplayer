@@ -27,7 +27,7 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         AdCatalogEntity::class,
         AdCheckEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -168,6 +168,40 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v12: archived merged into played. Archived episodes become played (keeping when they were
+         * played, else when they were last touched), then the `archived` column is dropped by
+         * rebuilding the table (SQLite before 3.35 has no DROP COLUMN). Foreign keys are off while
+         * migrating, so dropping the old table doesn't cascade to downloads, Up Next and the rest.
+         */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE episodes SET playedState = 'PLAYED', positionMs = 0, " +
+                        "playedAt = COALESCE(playedAt, lastPlayedAt, CAST(strftime('%s', 'now') AS INTEGER) * 1000) " +
+                        "WHERE archived = 1 AND playedState != 'PLAYED'",
+                )
+                db.execSQL("DELETE FROM queue WHERE episodeId IN (SELECT id FROM episodes WHERE archived = 1)")
+                db.execSQL(
+                    "CREATE TABLE `episodes_new` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `podcastId` INTEGER NOT NULL, " +
+                        "`guid` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT, `pubDate` INTEGER NOT NULL, " +
+                        "`durationSec` INTEGER, `enclosureUrl` TEXT NOT NULL, `enclosureType` TEXT, " +
+                        "`enclosureLength` INTEGER, `imageUrl` TEXT, `playedState` TEXT NOT NULL, " +
+                        "`positionMs` INTEGER NOT NULL, `lastPlayedAt` INTEGER, `playedAt` INTEGER, " +
+                        "`episodeNumber` INTEGER, `seasonNumber` INTEGER, `chaptersUrl` TEXT, `link` TEXT, " +
+                        "`youtubeVideoId` TEXT, `youtubeLinkSource` TEXT, " +
+                        "FOREIGN KEY(`podcastId`) REFERENCES `podcasts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                val columns = "`id`, `podcastId`, `guid`, `title`, `description`, `pubDate`, `durationSec`, `enclosureUrl`, `enclosureType`, `enclosureLength`, `imageUrl`, `playedState`, `positionMs`, `lastPlayedAt`, `playedAt`, `episodeNumber`, `seasonNumber`, `chaptersUrl`, `link`, `youtubeVideoId`, `youtubeLinkSource`"
+                db.execSQL("INSERT INTO `episodes_new` ($columns) SELECT $columns FROM `episodes`")
+                db.execSQL("DROP TABLE `episodes`")
+                db.execSQL("ALTER TABLE `episodes_new` RENAME TO `episodes`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_episodes_podcastId_guid` ON `episodes` (`podcastId`, `guid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_episodes_pubDate` ON `episodes` (`pubDate`)")
+            }
+        }
+
         /** Columns from main's v6 and v7, for test databases of the ad-skip branch that skipped them. */
         private fun ensureMainColumns(db: SupportSQLiteDatabase) {
             addColumnIfMissing(db, "episodes", "episodeNumber", "INTEGER")
@@ -212,7 +246,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(

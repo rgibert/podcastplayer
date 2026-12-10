@@ -74,7 +74,9 @@ class PlaybackService : MediaSessionService() {
     private var adJob: Job? = null
     private var id3ChaptersFor: Long? = null
     private var endedHandledFor: Long? = null
-    private var archivedFor: Long? = null
+
+    /** The loaded episode, when it finished and was held there instead of moving on to Up Next. */
+    private var heldAtEnd: Long? = null
 
     /** Waits for the streaming episode's download, then swaps it in. */
     private var handoffJob: Job? = null
@@ -135,15 +137,9 @@ class PlaybackService : MediaSessionService() {
         observeSettingsAndEffects()
         observeAdSegments()
         scope.launch {
-            container.player.finishRequests.collect { (id, archive) ->
-                when {
-                    // An episode that already ended has nothing left to finish, but archiving
-                    // one still loaded (paused at its end) moves on.
-                    currentEpisodeId.value == id && (archive || endedHandledFor != id) ->
-                        handleEnded(byUser = true, archive = archive)
-                    archive -> container.podcasts.archive(listOf(id))
-                    else -> container.podcasts.markPlayed(listOf(id))
-                }
+            container.player.finishRequests.collect { id ->
+                if (currentEpisodeId.value == id) handleEnded(byUser = true)
+                else container.podcasts.markPlayed(listOf(id))
             }
         }
     }
@@ -351,7 +347,7 @@ class PlaybackService : MediaSessionService() {
             val id = mediaItem?.mediaId?.toLongOrNull()
             currentEpisodeId.value = id
             endedHandledFor = null
-            archivedFor = null
+            heldAtEnd = null
             if (id != null) {
                 scope.launch { container.settings.update { it.copy(lastEpisodeId = id) } }
                 loadFeedChapters(id)
@@ -485,38 +481,32 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
-     * Marks the current episode played (or [archive]s it) and moves on to Up Next. [byUser] is
-     * the player's "Played" button or an archive: the next episode only starts playing if this
-     * one was. With Up Next empty the player is cleared.
+     * Marks the current episode played and moves on to Up Next. [byUser] is the user marking it
+     * played (the player's "Played" button, a swipe, a menu): the next episode only starts playing
+     * if this one was. Marking played an episode already held at its end (sleep timer, or Up Next
+     * not autoplaying) moves on anyway. With Up Next empty the player is cleared.
      */
-    private fun handleEnded(byUser: Boolean = false, archive: Boolean = false) {
+    private fun handleEnded(byUser: Boolean = false) {
         val id = currentEpisodeId.value ?: return
-        if (archive) {
-            if (archivedFor == id) return
-            archivedFor = id
-            // Keep its place in case it's unarchived (does nothing if it already ended).
-            saveCurrent(playing = false)
-        } else if (endedHandledFor == id) {
-            return
-        }
+        val again = endedHandledFor == id
+        if (again && !(byUser && heldAtEnd == id)) return
+        heldAtEnd = null
         endedHandledFor = id
         tickJob?.cancel()
         val keepPlaying = !byUser || exo.playWhenReady
         scope.launch {
-            if (!archive) container.podcasts.markPlayed(listOf(id))
-            // Archiving always moves on: the episode (and its download) is going away.
-            val hold = !archive && (container.sleepTimer.consumeEndOfEpisode() || !settings.autoPlayQueue)
+            if (!again) container.podcasts.markPlayed(listOf(id))
+            val hold = !again && (container.sleepTimer.consumeEndOfEpisode() || !settings.autoPlayQueue)
             val next = if (hold) null else container.queue.pop()
             when {
                 next != null && loadAndPlay(next, keepPlaying) -> Unit
                 hold -> {
                     exo.pause()
                     if (byUser) exo.seekTo(0)
+                    heldAtEnd = id
                 }
                 else -> clearPlayer()
             }
-            // After moving on, so its download isn't deleted out from under the player.
-            if (archive) container.podcasts.archive(listOf(id))
         }
     }
 
@@ -575,7 +565,7 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * The loaded download can be deleted under the player: auto-delete when it's marked played,
-     * archiving, or the user deleting it. Switch to the stream then, so pressing play (or the
+     * or the user deleting it. Switch to the stream then, so pressing play (or the
      * player re-reading the file) doesn't fail on a missing file.
      */
     private fun watchForDeletion(episodeId: Long) {

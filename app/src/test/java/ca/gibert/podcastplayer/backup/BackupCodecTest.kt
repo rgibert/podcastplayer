@@ -19,12 +19,12 @@ class BackupCodecTest {
     private val sample = BackupFile(
         createdAt = "2026-12-05T19:00:00Z",
         subscriptions = listOf(
-            BackupPodcast("https://a/feed", "A", 1, BackupPodcastSettings(speed = 1.5f, autoAddToQueue = AutoAddMode.TOP, autoArchiveRegex = "trailer")),
+            BackupPodcast("https://a/feed", "A", 1, BackupPodcastSettings(speed = 1.5f, autoAddToQueue = AutoAddMode.TOP, autoMarkPlayedRegex = "trailer")),
         ),
         folders = listOf(BackupFolder("News", 2, listOf("https://a/feed"))),
         episodes = listOf(
             BackupEpisode("https://a/feed", "g1", "https://a/1.mp3", PlayedState.IN_PROGRESS, 61_000, lastPlayedAt = 10),
-            BackupEpisode("https://a/feed", "g2", "https://a/2.mp3", archived = true),
+            BackupEpisode("https://a/feed", "g2", "https://a/2.mp3", PlayedState.PLAYED, playedAt = 20),
         ),
         library = BackupLibrary(
             sort = LibrarySort.MANUAL,
@@ -46,6 +46,14 @@ class BackupCodecTest {
         val file = BackupCodec.decode(text)
         assertEquals(AutoAddMode.OFF, file.subscriptions.single().settings!!.autoAddToQueue)
         assertEquals(PlayedState.UNPLAYED, file.episodes.single().playedState)
+    }
+
+    @Test
+    fun readsArchivedFromOlderFilesButNeverWritesIt() {
+        val text = """{"formatVersion":1,"episodes":[{"feedUrl":"https://a/feed","guid":"g","archived":true}]}"""
+        val file = BackupCodec.decode(text)
+        assertTrue(file.episodes.single().archived)
+        assertFalse("archived" in BackupCodec.encode(sample))
     }
 
     @Test
@@ -152,11 +160,13 @@ class BackupCodecTest {
     }
 
     @Test
-    fun autoArchiveRegexRoundTripsAndIsOmittedWhenOff() {
-        val on = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, autoArchiveRegex = "^bonus"))
-        assertEquals("^bonus", on.toEntity(3).autoArchiveRegex)
+    fun autoMarkPlayedRegexRoundTripsAndIsOmittedWhenOff() {
+        val on = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, autoMarkPlayedRegex = "^bonus"))
+        assertEquals("^bonus", on.toEntity(3).autoMarkPlayedRegex)
+        // Still written under the name older backups used.
+        assertTrue(BackupCodec.encode(BackupFile(subscriptions = listOf(BackupPodcast("u", settings = on)))).contains("\"autoArchiveRegex\""))
 
-        val off = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, autoArchiveRegex = " "))
+        val off = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, autoMarkPlayedRegex = " "))
         assertFalse(BackupCodec.encode(BackupFile(subscriptions = listOf(BackupPodcast("u", settings = off)))).contains("autoArchiveRegex"))
         assertEquals(PodcastSettingsEntity(podcastId = 3), off.toEntity(3))
     }

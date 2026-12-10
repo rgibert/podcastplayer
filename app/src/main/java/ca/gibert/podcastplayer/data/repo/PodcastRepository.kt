@@ -6,6 +6,7 @@ import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
 import ca.gibert.podcastplayer.data.db.EpisodeSort
 import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
+import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.db.PodcastEntity
 import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
 import ca.gibert.podcastplayer.data.db.PodcastWithCounts
@@ -183,17 +184,19 @@ class PodcastRepository(
                     link = e.link,
                 )
             }
-            val rule = AutoArchive.compile(podcasts.getSettings(podcast.id)?.autoArchiveRegex)
+            val rule = AutoMarkPlayed.compile(podcasts.getSettings(podcast.id)?.autoMarkPlayedRegex)
             val freshEntities = fresh.map { e ->
-                e.toEntity(podcast.id, now).let { if (AutoArchive.matches(rule, it.title)) it.copy(archived = true) else it }
+                e.toEntity(podcast.id, now).let {
+                    if (AutoMarkPlayed.matches(rule, it.title)) it.copy(playedState = PlayedState.PLAYED, playedAt = now) else it
+                }
             }
             val inserted = episodes.insertAll(freshEntities)
             val previousLatest = podcast.latestEpisodeAt ?: 0L
             // Only episodes newer than what we'd already seen count as "new";
-            // back-catalogue additions are stored quietly. Auto-archived episodes are
-            // never "new", so they aren't notified, queued or downloaded.
+            // back-catalogue additions are stored quietly. Episodes marked played on
+            // arrival are never "new", so they aren't notified, queued or downloaded.
             val newIds = freshEntities.zip(inserted)
-                .filter { (e, rowId) -> rowId > 0 && !e.archived && e.pubDate > previousLatest }
+                .filter { (e, rowId) -> rowId > 0 && e.playedState != PlayedState.PLAYED && e.pubDate > previousLatest }
                 .map { it.second }
 
             podcasts.update(
@@ -324,12 +327,11 @@ class PodcastRepository(
 
     /**
      * [at] is when it was played; sync passes the remote change's time and [record] = false.
-     * With "Archive played episodes" on, they're archived too; their downloads are left to the
-     * "Delete played downloads" setting rather than deleted the way a manual archive does.
+     * Played episodes leave Up Next; their downloads are left to the "Delete played downloads"
+     * setting.
      */
     suspend fun markPlayed(ids: List<Long>, record: Boolean = true, at: Long = clock()) {
         episodes.markPlayed(ids, at)
-        if (settings.current().archivePlayed) episodes.setArchived(ids, true)
         queue.removeAll(ids)
         downloads.onPlayed(ids)
         if (record) syncRecorder?.played(ids)
@@ -340,25 +342,10 @@ class PodcastRepository(
         if (record) syncRecorder?.unplayed(ids)
     }
 
-    suspend fun archive(ids: List<Long>) {
-        episodes.setArchived(ids, true)
-        queue.removeAll(ids)
-        downloads.deleteAll(ids)
-    }
-
-    suspend fun unarchive(ids: List<Long>) = episodes.setArchived(ids, false)
-
-    /** Ids of [podcastId]'s unarchived episodes whose title matches [pattern] (none if it's blank or invalid). */
-    suspend fun unarchivedMatching(podcastId: Long, pattern: String?): List<Long> {
-        val rule = AutoArchive.compile(pattern) ?: return emptyList()
-        return episodes.unarchivedForPodcast(podcastId).filter { AutoArchive.matches(rule, it.title) }.map { it.id }
-    }
-
-    /** Archives [podcastId]'s existing episodes that match [pattern]. Returns how many were archived. */
-    suspend fun archiveMatching(podcastId: Long, pattern: String?): Int {
-        val ids = unarchivedMatching(podcastId, pattern)
-        if (ids.isNotEmpty()) archive(ids)
-        return ids.size
+    /** Ids of [podcastId]'s unplayed episodes whose title matches [pattern] (none if it's blank or invalid). */
+    suspend fun unplayedMatching(podcastId: Long, pattern: String?): List<Long> {
+        val rule = AutoMarkPlayed.compile(pattern) ?: return emptyList()
+        return episodes.notPlayedForPodcast(podcastId).filter { AutoMarkPlayed.matches(rule, it.title) }.map { it.id }
     }
 
     // ---- Helpers ----

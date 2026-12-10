@@ -23,8 +23,8 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 - **Sleep timer:** presets or end of episode, with a 10 s fade-out and shake to add 5 min.
 - **Show notes:** links are clickable and `hh:mm:ss` timestamps seek the player.
 - **Episode lists:** swipe actions, and long-press for multi-select.
-- **Archive played episodes:** on by default (Settings → Playback); an episode is archived once it's marked played, whether it finished, was marked by hand or was played on a synced device. Its download follows the "Delete played downloads" setting.
-- **Auto-archive:** per podcast, new episodes whose title matches a regular expression (case-insensitive) are archived on arrival and skip notifications, Up Next and auto-download. The editor previews matches and can archive existing ones too.
+- **Played is "done":** there's no separate archive. An episode marked played (finished, marked by hand, swiped, or played on a synced device) leaves Up Next and is hidden on its podcast's page unless "Show played" is on. Its download follows the "Delete played downloads" setting.
+- **Auto-mark played:** per podcast, new episodes whose title matches a regular expression (case-insensitive) are marked played on arrival and skip notifications, Up Next and auto-download. The editor previews matches and can mark existing ones played too.
 - **YouTube video and comments:** an episode can be linked to its YouTube video in three ways, strongest first:
   - *by hand:* "Link YouTube video" in episode details takes a pasted link (watch, youtu.be, shorts, live or embed);
   - *from the feed:* an item `<link>` that points to a YouTube video is used automatically;
@@ -38,11 +38,10 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 
 Profile → Backup & sync. Both are off until set up.
 
-- **Backup file:** a JSON snapshot of subscriptions, folders and each episode's progress, played and **archived** state. Pick any file location in the system picker (Google Drive, Nextcloud, a Syncthing folder, local storage); it's overwritten daily or on demand. Restore merges and never deletes.
+- **Backup file:** a JSON snapshot of subscriptions, folders and each episode's progress and played state. Pick any file location in the system picker (Google Drive, Nextcloud, a Syncthing folder, local storage); it's overwritten daily or on demand. Restore merges and never deletes.
 - **Sync:** subscriptions, progress and played/unplayed over the gPodder sync API, so it also works with AntennaPod, Kasts and gPodder.
   - *gPodder server:* gpodder.net (free account) or a self-hosted [oPodSync](https://github.com/kd2org/opodsync), goPodder, gpodder2go or rpodder.
   - *Nextcloud:* needs the [GPodder Sync](https://apps.nextcloud.com/apps/gpoddersync) app; sign-in uses Nextcloud's browser login, so the app only ever holds an app password.
-  - Archived state isn't part of the gPodder protocol, so it travels in the backup file only.
 
 ## Build
 

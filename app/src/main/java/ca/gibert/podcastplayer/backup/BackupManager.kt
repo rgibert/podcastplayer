@@ -39,8 +39,8 @@ data class RestoreResult(
 )
 
 /**
- * Phase A backup: a JSON snapshot of subscriptions, folders, episode state (archived
- * included), the library's sort and custom order and the global playback effects, written to a file the user picked with the system file picker.
+ * Phase A backup: a JSON snapshot of subscriptions, folders, episode state (played and
+ * progress), the library's sort and custom order and the global playback effects, written to a file the user picked with the system file picker.
  */
 class BackupManager(
     private val context: Context,
@@ -58,7 +58,7 @@ class BackupManager(
         val all = podcastDao.getAll()
         val feedById = all.associate { it.id to it.feedUrl }
         val folderMembers = db.folderDao().allMemberships().groupBy({ it.folderId }, { feedById[it.podcastId] })
-        // Played, in-progress or archived episodes, and those with a YouTube link of their own.
+        // Played or in-progress episodes, and those with a YouTube link of their own.
         val touched = (db.episodeDao().touched() + db.episodeDao().withYouTubeLink()).distinctBy { it.id }
         val folders = db.folderDao().getAll()
         val folderNames = folders.associate { it.id to it.name }
@@ -212,19 +212,20 @@ class BackupManager(
                 val hasState = b.playedState != PlayedState.UNPLAYED || b.positionMs > 0 || b.archived || b.changedAt > 0
                 if (!hasState) continue
                 val takeState = BackupCodec.backupWins(local, b)
-                val archived = local.archived || b.archived
-                if (!takeState && archived == local.archived) continue
+                // An old backup's archived episode is played, whichever side changed it last.
+                val archivedUnplayed = b.archived && local.playedState != PlayedState.PLAYED
+                if (!takeState && !archivedUnplayed) continue
+                val state = if (b.archived) PlayedState.PLAYED else b.playedState
                 if (takeState) {
                     db.episodeDao().restoreState(
                         id = local.id,
-                        state = b.playedState,
-                        positionMs = if (b.playedState == PlayedState.IN_PROGRESS) b.positionMs else 0,
+                        state = state,
+                        positionMs = if (state == PlayedState.IN_PROGRESS) b.positionMs else 0,
                         lastPlayedAt = b.lastPlayedAt,
-                        playedAt = b.playedAt,
-                        archived = archived,
+                        playedAt = if (state == PlayedState.PLAYED) b.playedAt ?: b.changedAt.takeIf { it > 0 } ?: clock() else b.playedAt,
                     )
                 } else {
-                    db.episodeDao().setArchived(listOf(local.id), true)
+                    db.episodeDao().markPlayed(listOf(local.id), b.playedAt ?: clock())
                 }
                 updated++
             }

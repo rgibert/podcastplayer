@@ -183,9 +183,6 @@ fun SettingsScreen(
             SwitchRow("Auto-play Up Next", s.autoPlayQueue, "Play the next queued episode when one finishes") { v ->
                 update { it.copy(autoPlayQueue = v) }
             }
-            SwitchRow("Archive played episodes", s.archivePlayed, "Archive an episode once it's marked played") { v ->
-                update { it.copy(archivePlayed = v) }
-            }
             SwitchRow("Shake to extend sleep timer", s.shakeToExtendSleep, "Adds 5 minutes") { v ->
                 update { it.copy(shakeToExtendSleep = v) }
             }
@@ -224,7 +221,7 @@ fun SettingsScreen(
                     SwipeAction.NONE -> "Nothing"
                     SwipeAction.PLAY_NEXT -> "Play next"
                     SwipeAction.PLAY_LAST -> "Play last"
-                    SwipeAction.ARCHIVE -> "Archive"
+                    SwipeAction.TOGGLE_PLAYED -> "Mark played / unplayed"
                     SwipeAction.DOWNLOAD -> "Download"
                 }
             }

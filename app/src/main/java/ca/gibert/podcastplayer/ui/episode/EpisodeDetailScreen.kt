@@ -25,14 +25,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -144,11 +142,6 @@ fun EpisodeDetailScreen(
                     ActionButton(Icons.Outlined.RadioButtonUnchecked, "Mark unplayed") { c.actions.markUnplayed(listOf(e.id)) }
                 } else {
                     ActionButton(Icons.Outlined.CheckCircle, "Mark played") { c.actions.markPlayed(listOf(e.id)) }
-                }
-                if (e.archived) {
-                    ActionButton(Icons.Outlined.Unarchive, "Unarchive") { c.actions.unarchive(listOf(e.id)) }
-                } else {
-                    ActionButton(Icons.Outlined.Archive, "Archive") { c.actions.archive(listOf(e.id)) }
                 }
             }
             val failed = ep.download?.takeIf { d -> d.status == DownloadStatus.FAILED }
