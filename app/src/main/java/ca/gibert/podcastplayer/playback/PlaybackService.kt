@@ -55,6 +55,7 @@ import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -77,6 +78,9 @@ class PlaybackService : MediaSessionService() {
 
     /** Waits for the streaming episode's download, then swaps it in. */
     private var handoffJob: Job? = null
+
+    /** Loaded episode whose download was deleted while it played: stream it without downloading it again. */
+    private var streamOnlyFor: Long? = null
 
     /** Set while a stream is being swapped for its download, so the brief stop isn't saved as a pause. */
     private var handingOff = false
@@ -392,6 +396,16 @@ class PlaybackService : MediaSessionService() {
         override fun onPlayerError(error: PlaybackException) {
             handingOff = false
             startMonitor.failed()
+            val failed = exo.currentMediaItem
+            val failedId = failed?.mediaId?.toLongOrNull()
+            if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
+                failed != null && failedId != null && !MediaItemFactory.isStream(failed)
+            ) {
+                // The download was deleted before the watcher below could swap it out.
+                Sentry.addBreadcrumb("Downloaded file missing; switching to the stream", "playback")
+                scope.launch { switchToStream(failedId) }
+                return
+            }
             // The UI shows the message (PlayerController); this side has the full cause chain.
             val status = generateSequence<Throwable>(error) { it.cause }.take(10)
                 .firstNotNullOfOrNull { (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode }
@@ -534,8 +548,15 @@ class PlaybackService : MediaSessionService() {
     private fun watchForDownload(item: MediaItem?) {
         handoffJob?.cancel()
         handoffJob = null
-        val id = item?.mediaId?.toLongOrNull() ?: return
-        if (!MediaItemFactory.isStream(item)) return
+        val id = item?.mediaId?.toLongOrNull()
+        if (id != streamOnlyFor) streamOnlyFor = null
+        if (id == null) return
+        if (!MediaItemFactory.isStream(item)) {
+            watchForDeletion(id)
+            return
+        }
+        // Its download was just deleted; don't fetch it again.
+        if (id == streamOnlyFor) return
         handoffJob = scope.launch {
             try {
                 container.downloads.enqueue(listOf(id))
@@ -550,6 +571,41 @@ class PlaybackService : MediaSessionService() {
                 .first { it != null && it.status == DownloadStatus.DONE && it.localPath != null }
             switchToDownload(id)
         }
+    }
+
+    /**
+     * The loaded download can be deleted under the player: auto-delete when it's marked played,
+     * archiving, or the user deleting it. Switch to the stream then, so pressing play (or the
+     * player re-reading the file) doesn't fail on a missing file.
+     */
+    private fun watchForDeletion(episodeId: Long) {
+        handoffJob = scope.launch {
+            container.db.downloadDao().observe(episodeId).first { d ->
+                val path = d?.localPath
+                d?.status != DownloadStatus.DONE || path == null || !File(path).exists()
+            }
+            switchToStream(episodeId)
+        }
+    }
+
+    private suspend fun switchToStream(episodeId: Long) {
+        val current = exo.currentMediaItem
+        if (current?.mediaId != episodeId.toString() || MediaItemFactory.isStream(current)) return
+        // build() prefers the download, so this is the stream unless the file came back.
+        val stream = container.mediaItems.build(episodeId) ?: return
+        if (!MediaItemFactory.isStream(stream)) return
+
+        // Finished episodes (marked played, or ended with nothing up next) start over.
+        val finished = exo.playbackState == Player.STATE_ENDED || endedHandledFor == episodeId
+        val position = if (finished) 0L else exo.currentPosition
+        if (!finished) save(episodeId, position, exo.duration, playing = true)
+        Sentry.addBreadcrumb("Download of the loaded episode deleted; switching to the stream", "playback")
+        handingOff = true
+        streamOnlyFor = episodeId
+        exo.setMediaItem(stream, position)
+        exo.prepare()
+        // The transition clears this; keep it so the played episode isn't saved back to in progress.
+        if (finished) endedHandledFor = episodeId
     }
 
     private suspend fun switchToDownload(episodeId: Long) {

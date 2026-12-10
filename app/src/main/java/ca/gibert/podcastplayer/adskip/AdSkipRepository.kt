@@ -301,6 +301,7 @@ class AdSkipRepository(
 
         // 2. Audio shared with this podcast's other recent episodes; marked on both sides.
         val pairwise = mutableListOf<Span>()
+        val theirRepeats = mutableMapOf<Long, List<Span>>()
         val others = dao.recentFingerprinted(podcastId, Fingerprinter.VERSION, episodeId, COMPARE_WITH)
         for (otherId in others) {
             if (isStopped()) return true
@@ -321,10 +322,10 @@ class AdSkipRepository(
                 pairwise += Span(Fingerprinter.timeMs(m.aStart), Fingerprinter.timeMs(m.aEnd), rejected)
                 theirs += there.copy(rejected = rejected)
             }
-            storeRepeats(otherId, theirs)
+            theirRepeats[otherId] = theirs
         }
         mine += pairwise
-        storeRepeats(episodeId, mine)
+        storeAllRepeats(theirRepeats + (episodeId to mine))
 
         // 3. New ads go into the catalog: repeats and ad chapters it doesn't know yet.
         val chapterAds = dao.segments(episodeId).filter { it.source != SegmentSource.REPEAT && !it.rejected }
@@ -362,11 +363,23 @@ class AdSkipRepository(
             ?.partialHashes
             ?.let(Fingerprinter::fromBytes)
         if (resume != null) Sentry.addBreadcrumb("Ad check resumes at hash ${resume.size}")
-        return withContext(Dispatchers.Default) {
-            PcmDecoder.fingerprint(file.path, isStopped, onProgress, resume) { partial ->
-                // Also runs while the worker is being stopped: that's when it matters most.
-                withContext(NonCancellable) { dao.saveCheckPartial(episodeId, Fingerprinter.toBytes(partial), size) }
+        val decode: suspend (IntArray?) -> IntArray = { from ->
+            withContext(Dispatchers.Default) {
+                PcmDecoder.fingerprint(file.path, isStopped, onProgress, from) { partial ->
+                    // Also runs while the worker is being stopped: that's when it matters most.
+                    withContext(NonCancellable) { dao.saveCheckPartial(episodeId, Fingerprinter.toBytes(partial), size) }
+                }
             }
+        }
+        if (resume == null) return decode(null)
+        return try {
+            decode(resume)
+        } catch (e: IOException) {
+            // Some codecs reject the audio right after the seek to the resume point. Starting
+            // over costs a full decode but gets the check done.
+            Sentry.addBreadcrumb("Ad check resume failed (${e.cause?.message ?: e.message}); starting over")
+            dao.saveCheckPartial(episodeId, null, null)
+            decode(null)
         }
     }
 
@@ -426,10 +439,11 @@ class AdSkipRepository(
     private suspend fun searchDownloadsFor(ads: List<NewAd>, exclude: Long, isStopped: () -> Boolean = { false }) {
         if (ads.isEmpty()) return
         val seen = mutableSetOf<Long>()
+        val found = mutableMapOf<Long, List<Span>>()
         for (episodeId in dao.searchableEpisodes(Fingerprinter.VERSION, exclude)) {
             if (isStopped()) break
             val fingerprint = dao.fingerprint(episodeId) ?: continue
-            val found = withContext(Dispatchers.Default) {
+            found[episodeId] = withContext(Dispatchers.Default) {
                 val index = RepeatMatcher.Index(Fingerprinter.fromBytes(fingerprint.hashes))
                 ads.flatMap { ad ->
                     RepeatMatcher.find(ad.hashes, index, minOf(CATALOG_MIN_FRAMES, ad.hashes.size), ad.hashes.size)
@@ -439,8 +453,8 @@ class AdSkipRepository(
                         }
                 }
             }
-            storeRepeats(episodeId, found)
         }
+        storeAllRepeats(found)
         if (seen.isNotEmpty()) dao.touchCatalog(seen.toList(), clock())
     }
 
@@ -560,6 +574,17 @@ class AdSkipRepository(
         ) { ads, notAds -> ads to notAds }
 
     suspend fun clearCatalog() = dao.clearCatalog()
+
+    /**
+     * Stores repeats for many episodes in one transaction. Every write to the segments table makes
+     * the open segment flows (player, playback service, episode screen) query again, so writing
+     * episode by episode re-ran those queries once per episode.
+     */
+    private suspend fun storeAllRepeats(byEpisode: Map<Long, List<Span>>) {
+        val writes = byEpisode.filterValues { it.isNotEmpty() }
+        if (writes.isEmpty()) return
+        db.withTransaction { writes.forEach { (id, spans) -> storeRepeats(id, spans) } }
+    }
 
     private suspend fun storeRepeats(episodeId: Long, incoming: List<Span>) {
         if (incoming.isEmpty()) return

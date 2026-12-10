@@ -103,7 +103,12 @@ class PodcastRepository(
         val fetched = fetchFresh(url)
         val feed = fetched.feed
         val now = clock()
+        var inserted = false
         return db.withTransaction {
+            // Another subscribe to the same feed (a second import, sync) may have finished while
+            // this one was fetching. Transactions run one at a time, so checking again here is safe.
+            podcasts.getByFeedUrl(url)?.let { return@withTransaction it.id }
+            inserted = true
             val id = podcasts.insert(
                 PodcastEntity(
                     feedUrl = url,
@@ -122,7 +127,7 @@ class PodcastRepository(
             podcasts.upsertSettings(PodcastSettingsEntity(podcastId = id))
             episodes.insertAll(feed.episodes.dedupe().map { it.toEntity(id, now) })
             id
-        }.also { if (record) syncRecorder?.subscribed(url) }
+        }.also { if (record && inserted) syncRecorder?.subscribed(url) }
     }
 
     suspend fun unsubscribe(podcastId: Long, record: Boolean = true) {

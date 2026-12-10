@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   feature + error type, and each distinct (feature, type, host) is sent at most once per
  *   [NETWORK_THROTTLE_MS]; the rest only leave a breadcrumb. This keeps volume bounded by the
  *   number of feeds rather than by how often the phone loses signal.
- * - DNS failures ([IgnoredErrors]) only leave a breadcrumb.
+ * - DNS failures and timeouts ([IgnoredErrors]) only leave a breadcrumb.
  *
  * Everything is a no-op when Sentry wasn't initialised (no DSN, or the user opted out).
  */

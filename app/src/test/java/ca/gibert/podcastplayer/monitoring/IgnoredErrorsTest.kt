@@ -3,6 +3,8 @@ package ca.gibert.podcastplayer.monitoring
 import io.sentry.SentryEvent
 import io.sentry.protocol.SentryException
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.test.Test
@@ -22,8 +24,17 @@ class IgnoredErrorsTest {
     }
 
     @Test
+    fun ignoresTimeoutsAnywhereInTheCauseChain() {
+        assertTrue(IgnoredErrors.isIgnored(SocketTimeoutException("timeout")))
+        assertTrue(IgnoredErrors.isIgnored(IOException("Source error", SocketTimeoutException())))
+        // OkHttp's call timeout.
+        assertTrue(IgnoredErrors.isIgnored(InterruptedIOException("timeout")))
+    }
+
+    @Test
     fun keepsOtherErrors() {
-        assertFalse(IgnoredErrors.isIgnored(SocketTimeoutException()))
+        assertFalse(IgnoredErrors.isIgnored(ConnectException("Connection refused")))
+        assertFalse(IgnoredErrors.isIgnored(InterruptedIOException("interrupted")))
         assertFalse(IgnoredErrors.isIgnored(IllegalStateException("boom")))
     }
 
@@ -37,6 +48,15 @@ class IgnoredErrorsTest {
     fun beforeSendDropsDnsEventsWithoutAThrowable() {
         val event = SentryEvent().apply {
             exceptions = listOf(SentryException().apply { type = "UnknownHostException"; value = dns.message })
+        }
+        assertNull(IgnoredErrors.filter(event))
+    }
+
+    @Test
+    fun beforeSendDropsTimeoutEvents() {
+        assertNull(IgnoredErrors.filter(SentryEvent(RuntimeException("outer", SocketTimeoutException("timeout")))))
+        val event = SentryEvent().apply {
+            exceptions = listOf(SentryException().apply { type = "SocketTimeoutException"; value = "timeout" })
         }
         assertNull(IgnoredErrors.filter(event))
     }

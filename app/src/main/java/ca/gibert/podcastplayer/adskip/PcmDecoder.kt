@@ -141,6 +141,14 @@ object PcmDecoder {
         } catch (e: CancellationException) {
             // Extends IllegalStateException, so it must be let through before the catch below.
             throw e
+        } catch (e: MediaCodec.CodecException) {
+            // Extends IllegalStateException; its details say why the codec gave up.
+            throw IOException(
+                "Audio could not be decoded (${codec?.name}, error ${e.errorCode}, " +
+                    "transient ${e.isTransient}, recoverable ${e.isRecoverable}, " +
+                    "resumed ${resumeFrom > 0}): ${e.diagnosticInfo}",
+                e,
+            )
         } catch (e: IllegalStateException) {
             throw IOException("Audio could not be decoded", e)
         } catch (e: IllegalArgumentException) {
