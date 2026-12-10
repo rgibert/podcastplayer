@@ -66,7 +66,7 @@ A podcast player for Android, styled after Pocket Casts. It stores everything on
 - **FR-19** Resume position saved per episode, at least every 10 s and on pause, stop, or switching episodes.
 - **FR-20** Mark played automatically when stopped within N seconds of the end (default 30 s, configurable), or on reaching the end.
 - **FR-21** Mini-player bar above bottom nav. Tap expands to the full player.
-- **FR-22** Full player: artwork, title, scrubber with elapsed/remaining, play/pause, skip back/forward, speed, effects, sleep timer, Up Next tab. Background tinted from the artwork palette.
+- **FR-22** Full player: artwork, title, scrubber with elapsed/remaining, play/pause, skip back/forward, speed, effects, sleep timer. The bottom nav stays visible below it, so Up Next is one tap away. Background tinted from the artwork palette.
 
 ### 3.4 Playback effects ★
 - **FR-23** Variable speed 0.5x–3.0x in 0.1 steps (Media3 `PlaybackParameters`, pitch preserved).
@@ -151,7 +151,7 @@ Unique index on (podcastId, guid). Global settings live in DataStore. Sentry tog
 ## 7. Navigation
 
 Bottom nav: **Podcasts** · **Up Next** · **Discover** · **Profile**. New Releases, In Progress and Downloads open from Profile.
-Persistent mini-player above the bottom nav. The full player slides up over everything, with Now Playing and Up Next tabs.
+Persistent mini-player above the bottom nav. The full player slides up over everything except the bottom nav, with Playing and Details tabs; swipe sideways to move between them. Up Next is reached from the bottom nav.
 
 ## 8. Sentry
 
