@@ -155,13 +155,16 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 Column {
-                    MiniPlayer(onExpand = { playerExpanded = true })
+                    // The full player covers the mini player, so hide it there; the
+                    // navigation bar stays visible below the full player.
+                    if (!playerExpanded) MiniPlayer(onExpand = { playerExpanded = true })
                     NavigationBar {
                         tabs.forEach { tab ->
                             val selected = activeTab == tab.route
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = {
+                                    playerExpanded = false
                                     if (selected) {
                                         // Reselecting the tab returns to its main page.
                                         nav.popBackStack(tab.route, inclusive = false)
@@ -177,148 +180,152 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                 }
             },
         ) { padding ->
-            NavHost(nav, startDestination = Routes.PODCASTS, modifier = Modifier.padding(padding)) {
-                composable(Routes.PODCASTS) {
-                    PodcastsScreen(
-                        snackbar = snackbar,
-                        onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
-                        onOpenFolder = { nav.navigate(Routes.folder(it)) },
-                        onNewFolder = { nav.navigate(Routes.folderEdit()) },
-                        onDiscover = { nav.navigateToTab(Routes.DISCOVER) },
-                    )
-                }
-                composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    val id = entry.arguments?.getLong("id") ?: 0L
-                    FolderScreen(
-                        folderId = id,
-                        onBack = { nav.popBackStack() },
-                        onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
-                        onEdit = { nav.navigate(Routes.folderEdit(id = id)) },
-                    )
-                }
-                composable(
-                    Routes.FOLDER_EDIT,
-                    arguments = listOf(
-                        navArgument("id") { type = NavType.LongType; defaultValue = -1L },
-                        navArgument("podcast") { type = NavType.LongType; defaultValue = -1L },
-                    ),
-                ) { entry ->
-                    val id = entry.arguments?.getLong("id")?.takeIf { it >= 0 }
-                    val podcast = entry.arguments?.getLong("podcast")?.takeIf { it >= 0 }
-                    FolderEditScreen(
-                        folderId = id,
-                        preselectPodcastId = podcast,
-                        onBack = { nav.popBackStack() },
-                        onSaved = { savedId ->
-                            if (id == null && podcast == null) {
-                                // A new folder from the library: show it.
-                                nav.navigate(Routes.folder(savedId)) {
-                                    popUpTo(Routes.FOLDER_EDIT) { inclusive = true }
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                NavHost(nav, startDestination = Routes.PODCASTS) {
+                    composable(Routes.PODCASTS) {
+                        PodcastsScreen(
+                            snackbar = snackbar,
+                            onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                            onOpenFolder = { nav.navigate(Routes.folder(it)) },
+                            onNewFolder = { nav.navigate(Routes.folderEdit()) },
+                            onDiscover = { nav.navigateToTab(Routes.DISCOVER) },
+                        )
+                    }
+                    composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        val id = entry.arguments?.getLong("id") ?: 0L
+                        FolderScreen(
+                            folderId = id,
+                            onBack = { nav.popBackStack() },
+                            onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                            onEdit = { nav.navigate(Routes.folderEdit(id = id)) },
+                        )
+                    }
+                    composable(
+                        Routes.FOLDER_EDIT,
+                        arguments = listOf(
+                            navArgument("id") { type = NavType.LongType; defaultValue = -1L },
+                            navArgument("podcast") { type = NavType.LongType; defaultValue = -1L },
+                        ),
+                    ) { entry ->
+                        val id = entry.arguments?.getLong("id")?.takeIf { it >= 0 }
+                        val podcast = entry.arguments?.getLong("podcast")?.takeIf { it >= 0 }
+                        FolderEditScreen(
+                            folderId = id,
+                            preselectPodcastId = podcast,
+                            onBack = { nav.popBackStack() },
+                            onSaved = { savedId ->
+                                if (id == null && podcast == null) {
+                                    // A new folder from the library: show it.
+                                    nav.navigate(Routes.folder(savedId)) {
+                                        popUpTo(Routes.FOLDER_EDIT) { inclusive = true }
+                                    }
+                                } else {
+                                    nav.popBackStack()
                                 }
-                            } else {
-                                nav.popBackStack()
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
+                    composable(Routes.NEW) {
+                        NewReleasesScreen(
+                            snackbar,
+                            onBack = { nav.popBackStack() },
+                            onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                        )
+                    }
+                    composable(Routes.DISCOVER) {
+                        DiscoverScreen(onPreview = { url, title -> nav.navigate(Routes.preview(url, title)) })
+                    }
+                    composable(Routes.PROFILE) {
+                        SettingsScreen(
+                            snackbar = snackbar,
+                            onInProgress = { nav.navigate(Routes.IN_PROGRESS) },
+                            onDownloads = { nav.navigate(Routes.DOWNLOADS) },
+                            onNewReleases = { nav.navigate(Routes.NEW) },
+                            onBackupSync = { nav.navigate(Routes.BACKUP_SYNC) },
+                            onAdDetection = { nav.navigate(Routes.AD_DETECTION) },
+                        )
+                    }
+                    composable(Routes.PODCAST, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        PodcastDetailScreen(
+                            podcastId = entry.arguments?.getLong("id") ?: 0L,
+                            snackbar = snackbar,
+                            onBack = { nav.popBackStack() },
+                            onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                            onNewFolder = { nav.navigate(Routes.folderEdit(podcast = it)) },
+                        )
+                    }
+                    composable(Routes.EPISODE, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        EpisodeDetailScreen(
+                            episodeId = entry.arguments?.getLong("id") ?: 0L,
+                            onBack = { nav.popBackStack() },
+                            onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                            onOpenComments = { nav.navigate(Routes.comments(it)) },
+                        )
+                    }
+                    composable(Routes.COMMENTS, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        CommentsScreen(
+                            episodeId = entry.arguments?.getLong("id") ?: 0L,
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+                    composable(
+                        Routes.PREVIEW,
+                        arguments = listOf(
+                            navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                            navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                        ),
+                    ) { entry ->
+                        PodcastPreviewScreen(
+                            feedUrl = entry.arguments?.getString("url").orEmpty(),
+                            title = entry.arguments?.getString("title")?.takeIf { it.isNotBlank() },
+                            onBack = { nav.popBackStack() },
+                            onOpenPodcast = { id ->
+                                nav.navigate(Routes.podcast(id)) {
+                                    popUpTo(Routes.PREVIEW) { inclusive = true }
+                                }
+                            },
+                        )
+                    }
+                    composable(Routes.UP_NEXT) {
+                        ScreenScaffold(title = "Up Next") { inner ->
+                            UpNextList(
+                                onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                                modifier = Modifier.padding(inner),
+                            )
+                        }
+                    }
+                    composable(Routes.IN_PROGRESS) {
+                        InProgressScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+                    }
+                    composable(Routes.BACKUP_SYNC) {
+                        BackupSyncScreen(snackbar, onBack = { nav.popBackStack() })
+                    }
+                    composable(Routes.AD_DETECTION) {
+                        AdDetectionScreen(
+                            onBack = { nav.popBackStack() },
+                            onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                        )
+                    }
+                    composable(Routes.DOWNLOADS) {
+                        DownloadsScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+                    }
                 }
-                composable(Routes.NEW) {
-                    NewReleasesScreen(
-                        snackbar,
-                        onBack = { nav.popBackStack() },
-                        onOpenEpisode = { nav.navigate(Routes.episode(it)) },
-                    )
-                }
-                composable(Routes.DISCOVER) {
-                    DiscoverScreen(onPreview = { url, title -> nav.navigate(Routes.preview(url, title)) })
-                }
-                composable(Routes.PROFILE) {
-                    SettingsScreen(
-                        snackbar = snackbar,
-                        onInProgress = { nav.navigate(Routes.IN_PROGRESS) },
-                        onDownloads = { nav.navigate(Routes.DOWNLOADS) },
-                        onNewReleases = { nav.navigate(Routes.NEW) },
-                        onBackupSync = { nav.navigate(Routes.BACKUP_SYNC) },
-                        onAdDetection = { nav.navigate(Routes.AD_DETECTION) },
-                    )
-                }
-                composable(Routes.PODCAST, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    PodcastDetailScreen(
-                        podcastId = entry.arguments?.getLong("id") ?: 0L,
-                        snackbar = snackbar,
-                        onBack = { nav.popBackStack() },
-                        onOpenEpisode = { nav.navigate(Routes.episode(it)) },
-                        onNewFolder = { nav.navigate(Routes.folderEdit(podcast = it)) },
-                    )
-                }
-                composable(Routes.EPISODE, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    EpisodeDetailScreen(
-                        episodeId = entry.arguments?.getLong("id") ?: 0L,
-                        onBack = { nav.popBackStack() },
+
+                // The full player covers the screens but not the navigation bar, which
+                // stays usable: its Up Next tab stands in for a queue inside the player.
+                AnimatedVisibility(
+                    visible = playerExpanded,
+                    enter = slideInVertically { it },
+                    exit = slideOutVertically { it },
+                ) {
+                    FullPlayer(
+                        onCollapse = { playerExpanded = false },
                         onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                        onOpenEpisode = { nav.navigate(Routes.episode(it)) },
                         onOpenComments = { nav.navigate(Routes.comments(it)) },
                     )
                 }
-                composable(Routes.COMMENTS, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    CommentsScreen(
-                        episodeId = entry.arguments?.getLong("id") ?: 0L,
-                        onBack = { nav.popBackStack() },
-                    )
-                }
-                composable(
-                    Routes.PREVIEW,
-                    arguments = listOf(
-                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
-                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
-                    ),
-                ) { entry ->
-                    PodcastPreviewScreen(
-                        feedUrl = entry.arguments?.getString("url").orEmpty(),
-                        title = entry.arguments?.getString("title")?.takeIf { it.isNotBlank() },
-                        onBack = { nav.popBackStack() },
-                        onOpenPodcast = { id ->
-                            nav.navigate(Routes.podcast(id)) {
-                                popUpTo(Routes.PREVIEW) { inclusive = true }
-                            }
-                        },
-                    )
-                }
-                composable(Routes.UP_NEXT) {
-                    ScreenScaffold(title = "Up Next") { inner ->
-                        UpNextList(
-                            onOpenEpisode = { nav.navigate(Routes.episode(it)) },
-                            modifier = Modifier.padding(inner),
-                        )
-                    }
-                }
-                composable(Routes.IN_PROGRESS) {
-                    InProgressScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
-                }
-                composable(Routes.BACKUP_SYNC) {
-                    BackupSyncScreen(snackbar, onBack = { nav.popBackStack() })
-                }
-                composable(Routes.AD_DETECTION) {
-                    AdDetectionScreen(
-                        onBack = { nav.popBackStack() },
-                        onOpenEpisode = { nav.navigate(Routes.episode(it)) },
-                    )
-                }
-                composable(Routes.DOWNLOADS) {
-                    DownloadsScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
-                }
             }
-        }
-
-        AnimatedVisibility(
-            visible = playerExpanded,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
-        ) {
-            FullPlayer(
-                onCollapse = { playerExpanded = false },
-                onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
-                onOpenEpisode = { nav.navigate(Routes.episode(it)) },
-                onOpenComments = { nav.navigate(Routes.comments(it)) },
-            )
         }
     }
 }

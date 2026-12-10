@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -186,12 +185,11 @@ fun FullPlayer(
     val (state, item) = rememberNowPlaying()
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val sleep by c.sleepTimer.state.collectAsStateWithLifecycle()
-    val queue by c.queue.queue.collectAsStateWithLifecycle(emptyList())
     val podcastSettings by remember(item?.podcast?.id) {
         item?.podcast?.id?.let { c.podcasts.podcastSettings(it) } ?: flowOf(null)
     }.collectAsStateWithLifecycle(null)
     // Tabs are pages of a pager so a horizontal swipe moves between them.
-    val pager = rememberPagerState(pageCount = { 3 })
+    val pager = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val selectTab: (Int) -> Unit = { scope.launch { pager.animateScrollToPage(it) } }
     var showEffects by remember { mutableStateOf(false) }
@@ -207,8 +205,8 @@ fun FullPlayer(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                // No bottom inset: the player sits above the app's navigation bar.
+                .statusBarsPadding(),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCollapse) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close player") }
@@ -221,7 +219,6 @@ fun FullPlayer(
                 ) {
                     Tab(selected = pager.currentPage == 0, onClick = { selectTab(0) }, text = { Text("Playing", maxLines = 1) })
                     Tab(selected = pager.currentPage == 1, onClick = { selectTab(1) }, text = { Text("Details", maxLines = 1) })
-                    Tab(selected = pager.currentPage == 2, onClick = { selectTab(2) }, text = { Text("Up Next (${queue.size})", maxLines = 1) })
                 }
                 if (commentsFor != null) {
                     IconButton(onClick = { onCollapse(); onOpenComments(commentsFor) }) {
@@ -249,7 +246,7 @@ fun FullPlayer(
                             onOpenPodcast = { onCollapse(); onOpenPodcast(item.podcast.id) },
                         )
                     }
-                    1 -> if (item != null) {
+                    else -> if (item != null) {
                         PlayerDetails(
                             state = state,
                             item = item,
@@ -257,7 +254,6 @@ fun FullPlayer(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
-                    else -> UpNextList(onOpenEpisode = { onCollapse(); onOpenEpisode(it) }, modifier = Modifier.fillMaxSize())
                 }
             }
         }

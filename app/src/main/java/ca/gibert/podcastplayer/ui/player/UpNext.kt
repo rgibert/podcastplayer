@@ -85,11 +85,8 @@ fun UpNextList(onOpenEpisode: (Long) -> Unit, modifier: Modifier = Modifier) {
                                 v != SwipeToDismissBoxValue.Settled
                             },
                         )
-                        // Only a leftward swipe removes: a rightward one is how you move
-                        // back to the Details tab, and must not delete an episode.
                         SwipeToDismissBox(
                             state = dismiss,
-                            enableDismissFromStartToEnd = false,
                             backgroundContent = {
                                 Box(
                                     Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
