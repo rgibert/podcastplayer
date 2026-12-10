@@ -65,9 +65,14 @@ class Downloads(
      */
     suspend fun enqueue(episodeIds: List<Long>, automatic: Boolean = false) {
         val lanes = mutableSetOf<String>()
-        for (id in episodeIds) {
-            val existing = dao.get(id)
-            if (shouldSkip(existing?.status, automatic)) continue
+        val todo = episodeIds.distinct()
+            .map { id -> id to dao.get(id) }
+            .filterNot { (_, existing) -> shouldSkip(existing?.status, automatic) }
+        val userInitiated = !automatic && useUserInitiatedJobs(todo.size)
+        // Spaced a millisecond apart so the runner takes them in the order given.
+        val now = System.currentTimeMillis()
+        for ((index, entry) in todo.withIndex()) {
+            val (id, existing) = entry
             fun queued(workId: String) = DownloadEntity(
                 episodeId = id,
                 status = DownloadStatus.QUEUED,
@@ -76,11 +81,11 @@ class Downloads(
                 totalBytes = existing?.totalBytes,
                 etag = existing?.etag,
                 workId = workId,
-                queuedAt = System.currentTimeMillis(),
+                queuedAt = now + index,
             )
 
             // Android 14+: downloads the user asked for run as user-initiated jobs.
-            if (!automatic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (userInitiated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 // The record must exist before the job can start.
                 dao.upsert(queued("job:${jobId(id)}"))
                 cancelled -= id
@@ -249,6 +254,16 @@ class Downloads(
 
         /** Stays under SQLite's 999 bound-parameter limit on older Android versions. */
         private const val SQL_BATCH = 500
+
+        /**
+         * Most user-initiated jobs one request schedules. Each is its own JobScheduler job and
+         * they all run at once; the system also caps an app's scheduled jobs (WorkManager's
+         * included) at about 150. Bigger batches, like "Download all" on a long back catalogue,
+         * wait in the manual lane instead, which takes them two at a time.
+         */
+        const val MAX_USER_INITIATED = 10
+
+        fun useUserInitiatedJobs(count: Int): Boolean = count <= MAX_USER_INITIATED
 
         /**
          * Done and running downloads are never restarted. An automatic request
