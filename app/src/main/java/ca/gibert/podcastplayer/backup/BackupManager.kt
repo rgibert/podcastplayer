@@ -58,7 +58,8 @@ class BackupManager(
         val all = podcastDao.getAll()
         val feedById = all.associate { it.id to it.feedUrl }
         val folderMembers = db.folderDao().allMemberships().groupBy({ it.folderId }, { feedById[it.podcastId] })
-        val touched = db.episodeDao().touched()
+        // Played, in-progress or archived episodes, and those with a YouTube link of their own.
+        val touched = (db.episodeDao().touched() + db.episodeDao().withYouTubeLink()).distinctBy { it.id }
         val folders = db.folderDao().getAll()
         val folderNames = folders.associate { it.id to it.name }
         val order = db.libraryOrderDao().getAll()
@@ -204,6 +205,12 @@ class BackupManager(
 
             for (b in file.episodes) {
                 val local = find(b.feedUrl, b.guid, b.enclosureUrl) ?: continue
+                BackupCodec.restoredYouTubeLink(local, b)?.let { (videoId, source) ->
+                    db.episodeDao().setYouTubeLink(local.id, videoId, source)
+                }
+                // Entries that are only there for their YouTube link carry no state to restore.
+                val hasState = b.playedState != PlayedState.UNPLAYED || b.positionMs > 0 || b.archived || b.changedAt > 0
+                if (!hasState) continue
                 val takeState = BackupCodec.backupWins(local, b)
                 val archived = local.archived || b.archived
                 if (!takeState && archived == local.archived) continue

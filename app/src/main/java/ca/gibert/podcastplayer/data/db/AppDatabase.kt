@@ -27,7 +27,7 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         AdCatalogEntity::class,
         AdCheckEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -157,6 +157,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v11: YouTube videos for episodes (feed link, user link, channel match) and per-podcast channels. */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "episodes", "link", "TEXT")
+                addColumnIfMissing(db, "episodes", "youtubeVideoId", "TEXT")
+                addColumnIfMissing(db, "episodes", "youtubeLinkSource", "TEXT")
+                addColumnIfMissing(db, "podcast_settings", "youtubeChannelId", "TEXT")
+                addColumnIfMissing(db, "podcast_settings", "youtubeChannelTitle", "TEXT")
+            }
+        }
+
         /** Columns from main's v6 and v7, for test databases of the ad-skip branch that skipped them. */
         private fun ensureMainColumns(db: SupportSQLiteDatabase) {
             addColumnIfMissing(db, "episodes", "episodeNumber", "INTEGER")
@@ -201,7 +212,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(

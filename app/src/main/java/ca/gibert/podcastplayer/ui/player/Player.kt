@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material3.AssistChip
@@ -169,6 +170,7 @@ fun FullPlayer(
     onCollapse: () -> Unit,
     onOpenPodcast: (Long) -> Unit,
     onOpenEpisode: (Long) -> Unit,
+    onOpenComments: (Long) -> Unit,
 ) {
     val c = LocalContainer.current
     val (state, item) = rememberNowPlaying()
@@ -197,13 +199,20 @@ fun FullPlayer(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCollapse) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close player") }
+                // The episode's YouTube comments sit where a spacer would balance the close button.
+                val commentsFor = item?.episode?.takeIf { c.youtube.hasApiKey && it.youTubeVideo() != null }?.id
                 TabRow(
                     selectedTabIndex = tab,
                     containerColor = Color.Transparent,
-                    modifier = Modifier.weight(1f).padding(end = 48.dp),
+                    modifier = Modifier.weight(1f).padding(end = if (commentsFor == null) 48.dp else 0.dp),
                 ) {
                     Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Now Playing") })
                     Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Up Next (${queue.size})") })
+                }
+                if (commentsFor != null) {
+                    IconButton(onClick = { onCollapse(); onOpenComments(commentsFor) }) {
+                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "YouTube comments")
+                    }
                 }
             }
 

@@ -33,6 +33,10 @@ fun buildValue(gradleProp: String, env: String, localKey: String): String =
 val podcastIndexKey = buildValue("podcastIndexKey", "PODCAST_INDEX_KEY", "podcastindex.key")
 val podcastIndexSecret = buildValue("podcastIndexSecret", "PODCAST_INDEX_SECRET", "podcastindex.secret")
 
+// Optional YouTube Data API v3 key, for episode comments and matching a channel's back
+// catalogue. Without it, YouTube links still open; comments are hidden.
+val youtubeApiKey = buildValue("youtubeApiKey", "YOUTUBE_API_KEY", "youtube.key")
+
 // Optional Sentry DSN. Sentry stays disabled when none is supplied.
 val sentryDsn = buildValue("sentryDsn", "SENTRY_DSN", "sentry.dsn")
 
@@ -91,6 +95,7 @@ android {
         buildConfigField("String", "PODCAST_INDEX_KEY", "\"$podcastIndexKey\"")
         buildConfigField("String", "PODCAST_INDEX_SECRET", "\"$podcastIndexSecret\"")
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeApiKey\"")
     }
 
     signingConfigs {

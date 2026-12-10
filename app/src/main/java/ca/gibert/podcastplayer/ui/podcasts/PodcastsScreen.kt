@@ -151,6 +151,7 @@ fun PodcastsScreen(
                     refreshing = true
                     val result = runCatching { c.podcasts.refreshAll(notify = false) }
                     refreshing = false
+                    c.appScope.launch { c.youtube.matchAllChannels() }
                     result.onSuccess {
                         if (it.newEpisodes > 0) snackbar.showSnackbar("${it.newEpisodes} new episodes")
                         if (it.failed > 0) snackbar.showSnackbar("${it.failed} feeds couldn't be refreshed")

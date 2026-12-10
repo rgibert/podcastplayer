@@ -59,6 +59,7 @@ import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.discover.DiscoverScreen
 import ca.gibert.podcastplayer.ui.discover.PodcastPreviewScreen
 import ca.gibert.podcastplayer.ui.episode.EpisodeDetailScreen
+import ca.gibert.podcastplayer.ui.youtube.CommentsScreen
 import ca.gibert.podcastplayer.ui.lists.DownloadsScreen
 import ca.gibert.podcastplayer.ui.lists.InProgressScreen
 import ca.gibert.podcastplayer.ui.lists.NewReleasesScreen
@@ -83,6 +84,7 @@ private object Routes {
     const val PROFILE = "profile"
     const val PODCAST = "podcast/{id}"
     const val EPISODE = "episode/{id}"
+    const val COMMENTS = "episode/{id}/comments"
     const val PREVIEW = "preview?url={url}&title={title}"
     const val UP_NEXT = "upnext"
     const val IN_PROGRESS = "inprogress"
@@ -94,6 +96,7 @@ private object Routes {
 
     fun podcast(id: Long) = "podcast/$id"
     fun episode(id: Long) = "episode/$id"
+    fun comments(id: Long) = "episode/$id/comments"
     fun folder(id: Long) = "folder/$id"
     fun folderEdit(id: Long? = null, podcast: Long? = null) = "folderedit?id=${id ?: -1}&podcast=${podcast ?: -1}"
     fun preview(url: String, title: String?) =
@@ -252,6 +255,13 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                         episodeId = entry.arguments?.getLong("id") ?: 0L,
                         onBack = { nav.popBackStack() },
                         onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                        onOpenComments = { nav.navigate(Routes.comments(it)) },
+                    )
+                }
+                composable(Routes.COMMENTS, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    CommentsScreen(
+                        episodeId = entry.arguments?.getLong("id") ?: 0L,
+                        onBack = { nav.popBackStack() },
                     )
                 }
                 composable(
@@ -307,6 +317,7 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                 onCollapse = { playerExpanded = false },
                 onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
                 onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                onOpenComments = { nav.navigate(Routes.comments(it)) },
             )
         }
     }

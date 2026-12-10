@@ -32,6 +32,7 @@ jobs:
         env:
           PODCAST_INDEX_KEY: ${{ secrets.PODCAST_INDEX_KEY }}
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
@@ -59,6 +60,7 @@ jobs:
         env:
           PODCAST_INDEX_KEY: ${{ secrets.PODCAST_INDEX_KEY }}
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: ./gradlew :app:lintDebug --stacktrace
 
@@ -103,6 +105,7 @@ jobs:
         env:
           PODCAST_INDEX_KEY: ${{ secrets.PODCAST_INDEX_KEY }}
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: ./gradlew :app:assembleDebug --stacktrace
 
@@ -188,6 +191,7 @@ jobs:
         env:
           PODCAST_INDEX_KEY: ${{ secrets.PODCAST_INDEX_KEY }}
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           PODCAST_KEYSTORE_PASSWORD: ${{ secrets.PODCAST_KEYSTORE_PASSWORD }}

@@ -77,6 +77,13 @@ data class PodcastSettingsEntity(
     val autoArchiveRegex: String? = null,
     /** Commercial skipping for this podcast. Added in DB v8. */
     val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
+    /**
+     * The show's YouTube channel (`UC…` id); its uploads are matched to episodes by title and
+     * date. Null means off. Added in DB v11.
+     */
+    val youtubeChannelId: String? = null,
+    /** The channel's name, for display. Added in DB v11. */
+    val youtubeChannelTitle: String? = null,
 )
 
 /** The mode that applies: a podcast's own, or [global] when it follows the default. */
@@ -88,6 +95,18 @@ fun AdSkipMode.resolve(global: AdSkipMode): AdSkipMode =
     }
 
 enum class PlayedState { UNPLAYED, IN_PROGRESS, PLAYED }
+
+/** Where an episode's YouTube video came from, when it isn't the feed's `<link>`. Added in DB v11. */
+enum class YouTubeLinkSource {
+    /** Pasted by the user; wins over everything else. */
+    MANUAL,
+
+    /** Matched from the podcast's YouTube channel; the feed's link still wins over it. */
+    CHANNEL,
+
+    /** The user removed the link: no video, even if the feed or channel has one. */
+    REMOVED,
+}
 
 @Entity(
     tableName = "episodes",
@@ -127,7 +146,27 @@ data class EpisodeEntity(
     val seasonNumber: Int? = null,
     /** Podcasting 2.0 `<podcast:chapters>` JSON file. Added in DB v8. */
     val chaptersUrl: String? = null,
-)
+    /** The item's `<link>` from the feed (often a web page, sometimes a YouTube video). Added in DB v11. */
+    val link: String? = null,
+    /** A video linked by the user or matched from the podcast's channel; see [youTubeVideo]. Added in DB v11. */
+    val youtubeVideoId: String? = null,
+    /** Where [youtubeVideoId] came from, or [YouTubeLinkSource.REMOVED]; null when never set. Added in DB v11. */
+    val youtubeLinkSource: YouTubeLinkSource? = null,
+) {
+    /**
+     * The episode's YouTube video id, if it has one: the user's own link first, then the feed's
+     * `<link>` when it points at a video, then a match from the podcast's channel.
+     */
+    fun youTubeVideo(): String? = when (youtubeLinkSource) {
+        YouTubeLinkSource.MANUAL -> youtubeVideoId
+        YouTubeLinkSource.REMOVED -> null
+        YouTubeLinkSource.CHANNEL -> feedYouTubeVideo() ?: youtubeVideoId
+        null -> feedYouTubeVideo()
+    }
+
+    /** The video the feed's `<link>` points at, if it's a YouTube video. */
+    fun feedYouTubeVideo(): String? = ca.gibert.podcastplayer.youtube.YouTubeIds.videoId(link)
+}
 
 enum class DownloadStatus { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
 
