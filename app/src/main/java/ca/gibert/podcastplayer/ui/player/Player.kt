@@ -41,6 +41,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -105,6 +106,7 @@ fun MiniPlayer(onExpand: () -> Unit) {
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(2.dp),
+                drawStopIndicator = {},
             )
             Row(
                 Modifier
@@ -299,6 +301,7 @@ fun FullPlayer(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Scrubber(state: PlayerUiState, item: EpisodeWithPodcast) {
     val c = LocalContainer.current
@@ -324,6 +327,14 @@ private fun Scrubber(state: PlayerUiState, item: EpisodeWithPodcast) {
         },
         enabled = duration > 0 && isCurrentLoaded,
         modifier = Modifier.fillMaxWidth(),
+        // No Material 3 "stop indicator" dot at the end of the track.
+        track = { sliderState ->
+            SliderDefaults.Track(
+                sliderState = sliderState,
+                enabled = duration > 0 && isCurrentLoaded,
+                drawStopIndicator = null,
+            )
+        },
     )
     AdMarkers(item.episode.id, duration)
     Row(Modifier.fillMaxWidth()) {

@@ -358,6 +358,7 @@ fun EpisodeStatusLine(item: EpisodeWithPodcast, isQueued: Boolean) {
             LinearProgressIndicator(
                 progress = { (e.positionMs / 1000f / d).coerceIn(0f, 1f) },
                 modifier = Modifier.width(96.dp).height(3.dp),
+                drawStopIndicator = {},
             )
         }
     }
