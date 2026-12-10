@@ -34,7 +34,7 @@ jobs:
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./.github/scripts/gradlew-retry.sh :app:testDebugUnitTest --stacktrace
 
       - name: Upload test results
         if: always()
@@ -62,7 +62,7 @@ jobs:
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: ./gradlew :app:lintDebug --stacktrace
+        run: ./.github/scripts/gradlew-retry.sh :app:lintDebug --stacktrace
 
       - name: Upload lint report
         if: always()
@@ -107,7 +107,7 @@ jobs:
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./.github/scripts/gradlew-retry.sh :app:assembleDebug --stacktrace
 
       - name: Upload debug APK
         id: debug-apk
@@ -161,7 +161,7 @@ jobs:
       - name: Plan release build
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        run: ./gradlew :app:assembleRelease --dry-run --stacktrace
+        run: ./.github/scripts/gradlew-retry.sh :app:assembleRelease --dry-run --stacktrace
 
   release:
     name: Release APK
@@ -197,7 +197,7 @@ jobs:
           PODCAST_KEYSTORE_PASSWORD: ${{ secrets.PODCAST_KEYSTORE_PASSWORD }}
           PODCAST_KEY_ALIAS: ${{ secrets.PODCAST_KEY_ALIAS }}
           PODCAST_KEY_PASSWORD: ${{ secrets.PODCAST_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./.github/scripts/gradlew-retry.sh :app:assembleRelease --stacktrace
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
