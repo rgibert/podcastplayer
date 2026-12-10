@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -54,10 +56,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,7 @@ import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.episode.ShowNotes
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 /** The episode the player is on (or last played), joined with its podcast. */
 @Composable
@@ -188,7 +190,10 @@ fun FullPlayer(
     val podcastSettings by remember(item?.podcast?.id) {
         item?.podcast?.id?.let { c.podcasts.podcastSettings(it) } ?: flowOf(null)
     }.collectAsStateWithLifecycle(null)
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Tabs are pages of a pager so a horizontal swipe moves between them.
+    val pager = rememberPagerState(pageCount = { 3 })
+    val scope = rememberCoroutineScope()
+    val selectTab: (Int) -> Unit = { scope.launch { pager.animateScrollToPage(it) } }
     var showEffects by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
 
@@ -210,13 +215,13 @@ fun FullPlayer(
                 // The episode's YouTube comments sit where a spacer would balance the close button.
                 val commentsFor = item?.episode?.takeIf { c.youtube.hasApiKey && it.youTubeVideo() != null }?.id
                 TabRow(
-                    selectedTabIndex = tab,
+                    selectedTabIndex = pager.currentPage,
                     containerColor = Color.Transparent,
                     modifier = Modifier.weight(1f).padding(end = if (commentsFor == null) 48.dp else 0.dp),
                 ) {
-                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Playing", maxLines = 1) })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Details", maxLines = 1) })
-                    Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Up Next (${queue.size})", maxLines = 1) })
+                    Tab(selected = pager.currentPage == 0, onClick = { selectTab(0) }, text = { Text("Playing", maxLines = 1) })
+                    Tab(selected = pager.currentPage == 1, onClick = { selectTab(1) }, text = { Text("Details", maxLines = 1) })
+                    Tab(selected = pager.currentPage == 2, onClick = { selectTab(2) }, text = { Text("Up Next (${queue.size})", maxLines = 1) })
                 }
                 if (commentsFor != null) {
                     IconButton(onClick = { onCollapse(); onOpenComments(commentsFor) }) {
@@ -225,87 +230,34 @@ fun FullPlayer(
                 }
             }
 
-            if (tab == 1) {
-                if (item != null) {
-                    PlayerDetails(
-                        state = state,
-                        item = item,
-                        onOpenEpisode = { onCollapse(); onOpenEpisode(item.episode.id) },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                return@Column
-            }
-            if (tab == 2) {
-                UpNextList(onOpenEpisode = { onCollapse(); onOpenEpisode(it) }, modifier = Modifier.fillMaxSize())
-                return@Column
-            }
-
-            if (item == null) return@Column
-            val ps = podcastSettings
-            val speed = if (ps != null && ps.effectsOverride) ps.speed else settings.effects.speed
-
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val side = minOf(maxWidth, maxHeight) - 16.dp
-                    Artwork(item.artworkUrl, side.coerceAtLeast(120.dp), corner = 16.dp)
-                }
-                Text(
-                    item.episode.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { onCollapse(); onOpenEpisode(item.episode.id) },
-                )
-                Text(
-                    item.podcast.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 4.dp).clickable { onCollapse(); onOpenPodcast(item.podcast.id) },
-                )
-                Spacer(Modifier.height(16.dp))
-
-                Scrubber(state, item)
-                AdSkipBar(item.episode.id)
-
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SkipButton("${settings.skipBackSec}", back = true) { c.player.skipBack() }
-                    PlayPauseIcon(state, small = false) { c.player.togglePlayPause() }
-                    SkipButton("${settings.skipForwardSec}", back = false) { c.player.skipForward() }
-                }
-
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AssistChip(onClick = { showEffects = true }, label = { Text(formatSpeed(speed)) })
-                    AssistChip(
-                        onClick = { showSleep = true },
-                        leadingIcon = { Icon(Icons.Outlined.Bedtime, contentDescription = null, Modifier.size(18.dp)) },
-                        label = {
-                            Text(
-                                when (sleep) {
-                                    is SleepState.Timed -> "On"
-                                    SleepState.EndOfEpisode -> "End"
-                                    SleepState.Off -> "Sleep"
-                                },
-                            )
-                        },
-                    )
-                    AssistChip(
-                        onClick = { c.actions.markPlayed(listOf(item.episode.id)) },
-                        leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null, Modifier.size(18.dp)) },
-                        label = { Text("Played") },
-                    )
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) { page ->
+                when (page) {
+                    0 -> if (item != null) {
+                        PlayingPage(
+                            state = state,
+                            item = item,
+                            settings = settings,
+                            sleep = sleep,
+                            speed = podcastSettings?.takeIf { it.effectsOverride }?.speed ?: settings.effects.speed,
+                            onShowEffects = { showEffects = true },
+                            onShowSleep = { showSleep = true },
+                            onOpenEpisode = { onCollapse(); onOpenEpisode(item.episode.id) },
+                            onOpenPodcast = { onCollapse(); onOpenPodcast(item.podcast.id) },
+                        )
+                    }
+                    1 -> if (item != null) {
+                        PlayerDetails(
+                            state = state,
+                            item = item,
+                            onOpenEpisode = { onCollapse(); onOpenEpisode(item.episode.id) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    else -> UpNextList(onOpenEpisode = { onCollapse(); onOpenEpisode(it) }, modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -316,6 +268,85 @@ fun FullPlayer(
     }
     if (showSleep) {
         ModalBottomSheet(onDismissRequest = { showSleep = false }) { SleepTimerSheetContent { showSleep = false } }
+    }
+}
+
+/** The "Playing" tab: artwork, title, scrubber, transport controls and quick actions. */
+@Composable
+private fun PlayingPage(
+    state: PlayerUiState,
+    item: EpisodeWithPodcast,
+    settings: AppSettings,
+    sleep: SleepState,
+    speed: Float,
+    onShowEffects: () -> Unit,
+    onShowSleep: () -> Unit,
+    onOpenEpisode: () -> Unit,
+    onOpenPodcast: () -> Unit,
+) {
+    val c = LocalContainer.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val side = minOf(maxWidth, maxHeight) - 16.dp
+            Artwork(item.artworkUrl, side.coerceAtLeast(120.dp), corner = 16.dp)
+        }
+        Text(
+            item.episode.title,
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable(onClick = onOpenEpisode),
+        )
+        Text(
+            item.podcast.title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 4.dp).clickable(onClick = onOpenPodcast),
+        )
+        Spacer(Modifier.height(16.dp))
+
+        Scrubber(state, item)
+        AdSkipBar(item.episode.id)
+
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SkipButton("${settings.skipBackSec}", back = true) { c.player.skipBack() }
+            PlayPauseIcon(state, small = false) { c.player.togglePlayPause() }
+            SkipButton("${settings.skipForwardSec}", back = false) { c.player.skipForward() }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AssistChip(onClick = onShowEffects, label = { Text(formatSpeed(speed)) })
+            AssistChip(
+                onClick = onShowSleep,
+                leadingIcon = { Icon(Icons.Outlined.Bedtime, contentDescription = null, Modifier.size(18.dp)) },
+                label = {
+                    Text(
+                        when (sleep) {
+                            is SleepState.Timed -> "On"
+                            SleepState.EndOfEpisode -> "End"
+                            SleepState.Off -> "Sleep"
+                        },
+                    )
+                },
+            )
+            AssistChip(
+                onClick = { c.actions.markPlayed(listOf(item.episode.id)) },
+                leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null, Modifier.size(18.dp)) },
+                label = { Text("Played") },
+            )
+        }
     }
 }
 
