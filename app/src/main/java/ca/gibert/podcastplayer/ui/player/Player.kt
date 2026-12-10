@@ -84,6 +84,7 @@ import ca.gibert.podcastplayer.playback.SleepState
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
+import ca.gibert.podcastplayer.ui.episode.EpisodeAdsSection
 import ca.gibert.podcastplayer.ui.episode.ShowNotes
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -384,6 +385,11 @@ private fun PlayerDetails(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
+            val seek: (Long) -> Unit = { ms ->
+                if (isCurrentLoaded) c.player.seekTo(ms) else c.player.play(e.id, startPositionMs = ms)
+            }
+            // The episode's ads, as on the episode page: tap one to jump there.
+            EpisodeAdsSection(item, onSeek = seek)
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
@@ -395,10 +401,7 @@ private fun PlayerDetails(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                ShowNotes(
-                    html = notes,
-                    onSeek = { ms -> if (isCurrentLoaded) c.player.seekTo(ms) else c.player.play(e.id, startPositionMs = ms) },
-                )
+                ShowNotes(html = notes, onSeek = seek)
             }
         }
         HorizontalDivider()
