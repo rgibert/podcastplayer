@@ -332,9 +332,12 @@ class AdSkipRepository(
             .map { it.toSpan() }
         val known = fromCatalog
         val added = mutableListOf<NewAd>()
-        for (ad in SegmentMath.union(pairwise.filter { !it.rejected } + chapterAds, gapMs = 0)) {
-            if (known.any { SegmentMath.overlapMs(it, ad) * 2 >= ad.lengthMs }) continue
-            addToCatalog(hashes, ad, rejected = false, podcastId = podcastId, now = now)?.let(added::add)
+        // Each ad gets its own entry: back-to-back ads are kept apart, and the parts of a break
+        // the catalog already knows are left out, so a new ad next to a known one is still added.
+        for (ad in SegmentMath.mergeSame(pairwise.filter { !it.rejected } + chapterAds)) {
+            for (piece in SegmentMath.subtract(ad, known)) {
+                addToCatalog(hashes, piece, rejected = false, podcastId = podcastId, now = now)?.let(added::add)
+            }
         }
 
         // 4. Episodes checked earlier, of any podcast, may contain the new ads too. Their
