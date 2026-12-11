@@ -42,4 +42,12 @@ class DownloadsTest {
         }
         assertEquals(Downloads.JOB_ID_BASE + 42, Downloads.jobId(42))
     }
+
+    @Test
+    fun `big batches wait in the manual lane instead of each getting a job`() {
+        assertTrue(Downloads.useUserInitiatedJobs(1))
+        assertTrue(Downloads.useUserInitiatedJobs(Downloads.MAX_USER_INITIATED))
+        assertFalse(Downloads.useUserInitiatedJobs(Downloads.MAX_USER_INITIATED + 1))
+        assertFalse(Downloads.useUserInitiatedJobs(300))
+    }
 }

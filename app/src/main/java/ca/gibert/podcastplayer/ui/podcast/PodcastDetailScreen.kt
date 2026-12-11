@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -66,6 +67,7 @@ import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EpisodeList
+import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.common.rememberArtworkColor
@@ -100,6 +102,7 @@ fun PodcastDetailScreen(
     var menu by remember { mutableStateOf(false) }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
     var confirmMarkAllPlayed by remember { mutableStateOf(false) }
+    var confirmDownloadAll by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     var editAutoMarkPlayed by remember { mutableStateOf(false) }
     var editYouTube by remember { mutableStateOf(false) }
@@ -111,6 +114,8 @@ fun PodcastDetailScreen(
 
     val visible = remember(episodes, showPlayed) { episodes.filter { showPlayed || !it.isPlayed() } }
     val playedCount = remember(episodes) { episodes.count { it.isPlayed() } }
+    // What's listed: unplayed episodes, plus played ones while "Show played" is on.
+    val downloadAll = remember(visible) { DownloadAllPlan.of(visible) }
 
     ScreenScaffold(
         title = podcast?.title ?: "",
@@ -140,6 +145,15 @@ fun PodcastDetailScreen(
                         onClick = {
                             menu = false
                             confirmMarkAllPlayed = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Download all") },
+                        leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                        enabled = downloadAll.count > 0,
+                        onClick = {
+                            menu = false
+                            confirmDownloadAll = true
                         },
                     )
                     podcast?.website?.let { site ->
@@ -302,6 +316,43 @@ fun PodcastDetailScreen(
                 }) { Text("Mark all played") }
             },
             dismissButton = { TextButton(onClick = { confirmMarkAllPlayed = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (confirmDownloadAll) {
+        // Recomputed while open, so episodes that finish or start downloading meanwhile drop out.
+        val plan = downloadAll
+        val n = plan.count
+        val episodesText = "$n episode${if (n == 1) "" else "s"}"
+        val size = when {
+            plan.knownBytes <= 0 -> null
+            plan.sizeIncomplete -> "at least ${Formats.bytes(plan.knownBytes)}"
+            else -> "about ${Formats.bytes(plan.knownBytes)}"
+        }
+        AlertDialog(
+            onDismissRequest = { confirmDownloadAll = false },
+            title = { Text("Download $episodesText?") },
+            text = {
+                Text(
+                    buildString {
+                        append(if (showPlayed) "Every episode listed here" else "Every unplayed episode")
+                        append(" that isn't downloaded yet")
+                        if (size != null) append(", $size")
+                        append(". Downloads start now and may use mobile data.")
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = n > 0,
+                    onClick = {
+                        confirmDownloadAll = false
+                        c.actions.download(plan.episodeIds)
+                        scope.launch { snackbar.showSnackbar("Downloading $episodesText") }
+                    },
+                ) { Text("Download") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDownloadAll = false }) { Text("Cancel") } },
         )
     }
 
