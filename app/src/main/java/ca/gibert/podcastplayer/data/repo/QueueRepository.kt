@@ -3,6 +3,7 @@ package ca.gibert.podcastplayer.data.repo
 import androidx.room.withTransaction
 import ca.gibert.podcastplayer.data.db.AppDatabase
 import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
+import ca.gibert.podcastplayer.data.db.PlayedState
 import ca.gibert.podcastplayer.data.db.QueueItemEntity
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import kotlinx.coroutines.CancellationException
@@ -53,6 +54,23 @@ class QueueRepository(
             episodeIds.filter { it !in before }.distinct()
         }
         notifyAdded(added)
+    }
+
+    /**
+     * Takes [episodeId] out of the queue to play it now. When it was queued (played from Up
+     * Next) and [interrupted] was loaded and isn't finished, [interrupted] goes on top of the
+     * queue so it isn't lost. Returns whether [episodeId] was queued.
+     */
+    suspend fun takeForPlayback(episodeId: Long, interrupted: Long?): Boolean = db.withTransaction {
+        val wasQueued = episodeId in queuedNow()
+        dao.remove(episodeId)
+        if (wasQueued && interrupted != null && interrupted != episodeId &&
+            db.episodeDao().get(interrupted)?.let { it.playedState != PlayedState.PLAYED } == true
+        ) {
+            dao.remove(interrupted)
+            dao.upsert(QueueItemEntity(interrupted, (dao.minPosition() ?: 0.0) - 1.0))
+        }
+        wasQueued
     }
 
     private suspend fun queuedNow(): Set<Long> = dao.getAll().mapTo(HashSet()) { it.episodeId }

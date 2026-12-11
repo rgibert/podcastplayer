@@ -114,7 +114,10 @@ class PlayerController(
                 c.play()
                 return@launch
             }
-            queue.remove(episodeId)
+            // Played from Up Next over another episode: that one becomes next instead of being lost.
+            val interrupted = c.currentMediaItem?.mediaId?.toLongOrNull()
+                ?.takeIf { c.playbackState != Player.STATE_ENDED }
+            queue.takeForPlayback(episodeId, interrupted)
             val start = startPositionMs ?: mediaItems.startPosition(episodeId)
             c.setMediaItem(MediaItem.Builder().setMediaId(episodeId.toString()).build(), start)
             c.prepare()
