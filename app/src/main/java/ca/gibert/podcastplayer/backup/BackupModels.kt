@@ -1,6 +1,7 @@
 package ca.gibert.podcastplayer.backup
 
 import ca.gibert.podcastplayer.data.db.AdCatalogEntity
+import ca.gibert.podcastplayer.adskip.AdSkipRepository
 import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.data.db.AutoAddMode
 import ca.gibert.podcastplayer.data.db.EpisodeEntity
@@ -75,6 +76,8 @@ data class BackupPodcastSettings(
     /** Auto-mark-played title regex; null (omitted) when off. Named for the auto-archive it replaced. */
     @SerialName("autoArchiveRegex") val autoMarkPlayedRegex: String? = null,
     val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
+    /** Shortest ad in seconds; null (omitted) for the default. */
+    val minAdSec: Int? = null,
     /** YouTube channel id; null (omitted) when off. */
     val youtubeChannelId: String? = null,
     val youtubeChannelTitle: String? = null,
@@ -96,6 +99,7 @@ data class BackupPodcastSettings(
             showPlayed = showPlayed,
             autoMarkPlayedRegex = autoMarkPlayedRegex?.takeIf { it.isNotBlank() },
             adSkipMode = adSkipMode,
+            minAdSec = minAdSec?.takeIf { it in AdSkipRepository.MIN_AD_SEC_RANGE },
             youtubeChannelId = youtubeChannelId?.takeIf(YouTubeIds::isChannelId),
             youtubeChannelTitle = youtubeChannelTitle.takeIf { youtubeChannelId != null },
         )
@@ -116,6 +120,7 @@ data class BackupPodcastSettings(
             showPlayed = s.showPlayed,
             autoMarkPlayedRegex = s.autoMarkPlayedRegex?.takeIf { it.isNotBlank() },
             adSkipMode = s.adSkipMode,
+            minAdSec = s.minAdSec,
             youtubeChannelId = s.youtubeChannelId,
             youtubeChannelTitle = s.youtubeChannelTitle,
         )

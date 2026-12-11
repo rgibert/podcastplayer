@@ -54,6 +54,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.OutlinedTextField
+import ca.gibert.podcastplayer.adskip.AdSkipRepository
 import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.data.db.resolve
 import ca.gibert.podcastplayer.data.settings.AppSettings
@@ -485,9 +489,12 @@ private fun PodcastSettingsSheet(
             label = { adSkipLabel(it, global.adSkipMode) },
         ) { onChange(s.copy(adSkipMode = it)) }
         if (s.adSkipMode.resolve(global.adSkipMode) != AdSkipMode.OFF) {
+            ShortestAdField(s.minAdSec) { onChange(s.copy(minAdSec = it)) }
             Text(
                 "Ads are found from the show's chapters, and from audio that repeats across downloaded " +
-                    "episodes once two or more are downloaded. Skip forward also jumps to the end of an ad.",
+                    "episodes once two or more are downloaded. Repeats shorter than the shortest ad are " +
+                    "treated as part of the show, like a theme or a jingle. Skip forward also jumps to the " +
+                    "end of an ad.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -538,4 +545,42 @@ private fun PodcastSettingsSheet(
         }
         Spacer(Modifier.width(1.dp))
     }
+}
+
+/**
+ * Shortest ad in whole seconds. A valid number is saved as it is typed; blank means the default.
+ * Values outside [AdSkipRepository.MIN_AD_SEC_RANGE] are shown as errors and not saved.
+ */
+@Composable
+private fun ShortestAdField(value: Int?, onChange: (Int?) -> Unit) {
+    var text by remember(value) { mutableStateOf(value?.toString().orEmpty()) }
+    val range = AdSkipRepository.MIN_AD_SEC_RANGE
+    val parsed = text.trim().toIntOrNull()
+    val error = text.isNotBlank() && (parsed == null || parsed !in range)
+    OutlinedTextField(
+        value = text,
+        onValueChange = { new ->
+            text = new.filter(Char::isDigit).take(3)
+            val n = text.toIntOrNull()
+            when {
+                text.isBlank() -> onChange(null)
+                n != null && n in range -> onChange(n)
+            }
+        },
+        label = { Text("Shortest ad (seconds)") },
+        placeholder = { Text("${AdSkipRepository.MIN_REPEAT_MS / 1000}") },
+        singleLine = true,
+        isError = error,
+        supportingText = {
+            Text(
+                if (error) {
+                    "Between ${range.first} and ${range.last} seconds"
+                } else {
+                    "Leave empty for the default (${AdSkipRepository.MIN_REPEAT_MS / 1000}s)"
+                },
+            )
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }

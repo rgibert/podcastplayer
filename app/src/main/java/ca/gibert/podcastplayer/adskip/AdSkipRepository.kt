@@ -291,12 +291,13 @@ class AdSkipRepository(
         }
         onProgress(1f)
         dao.saveCheckPartial(episodeId, null, null)
-        if (hashes.size < MIN_FRAMES) return true
+        val minFrames = minFramesFor(podcastId)
+        if (hashes.size < minFrames) return true
         val now = clock()
         val mine = mutableListOf<Span>()
 
         // 1. Known ads from the catalog, found in any podcast.
-        val fromCatalog = matchCatalog(hashes, now, isStopped)
+        val fromCatalog = matchCatalog(hashes, catalogMinFrames(minFrames), now, isStopped)
         mine += fromCatalog
 
         // 2. Audio shared with this podcast's other recent episodes; marked on both sides.
@@ -308,9 +309,9 @@ class AdSkipRepository(
             val other = dao.fingerprint(otherId) ?: continue
             val otherHashes = Fingerprinter.fromBytes(other.hashes)
             val maxFrames = minOf(MAX_FRAMES, minOf(hashes.size, otherHashes.size) / 2)
-            if (maxFrames < MIN_FRAMES) continue
+            if (maxFrames < minFrames) continue
             val matches = withContext(Dispatchers.Default) {
-                RepeatMatcher.find(hashes, otherHashes, MIN_FRAMES, maxFrames)
+                RepeatMatcher.find(hashes, otherHashes, minFrames, maxFrames)
             }
             if (matches.isEmpty()) continue
             val otherSegments = dao.segmentsFrom(otherId, SegmentSource.REPEAT).map { it.toSpan() }
@@ -336,7 +337,8 @@ class AdSkipRepository(
         // the catalog already knows are left out, so a new ad next to a known one is still added.
         for (ad in SegmentMath.mergeSame(pairwise.filter { !it.rejected } + chapterAds)) {
             for (piece in SegmentMath.subtract(ad, known)) {
-                addToCatalog(hashes, piece, rejected = false, podcastId = podcastId, now = now)?.let(added::add)
+                addToCatalog(hashes, piece, catalogMinFrames(minFrames), rejected = false, podcastId = podcastId, now = now)
+                    ?.let(added::add)
             }
         }
 
@@ -389,7 +391,7 @@ class AdSkipRepository(
     // ---- Ad catalog ----
 
     /** Spans of the episode with [hashes] that match catalog entries; rejected entries give rejected spans. */
-    private suspend fun matchCatalog(hashes: IntArray, now: Long, isStopped: () -> Boolean): List<Span> {
+    private suspend fun matchCatalog(hashes: IntArray, minFrames: Int, now: Long, isStopped: () -> Boolean): List<Span> {
         val catalog = dao.catalog(Fingerprinter.VERSION)
         if (catalog.isEmpty()) return emptyList()
         val found = mutableListOf<Span>()
@@ -399,7 +401,9 @@ class AdSkipRepository(
             for (entry in catalog) {
                 if (isStopped()) break
                 val ad = Fingerprinter.fromBytes(entry.hashes)
-                val matches = RepeatMatcher.find(ad, index, minOf(CATALOG_MIN_FRAMES, ad.size), ad.size)
+                // Short entries, from podcasts set to a lower minimum, only apply where it is as low.
+                if (ad.size < minFrames) continue
+                val matches = RepeatMatcher.find(ad, index, minFrames, ad.size)
                 if (matches.isEmpty()) continue
                 seen += entry.id
                 for (m in matches) {
@@ -411,11 +415,21 @@ class AdSkipRepository(
         return found
     }
 
-    /** Stores the hashes of [span] (in the episode with [hashes]) as a catalog entry. */
-    private suspend fun addToCatalog(hashes: IntArray, span: Span, rejected: Boolean, podcastId: Long?, now: Long): NewAd? {
+    /**
+     * Stores the hashes of [span] (in the episode with [hashes]) as a catalog entry, if it is at
+     * least [minFrames] (see [catalogMinFrames]) long.
+     */
+    private suspend fun addToCatalog(
+        hashes: IntArray,
+        span: Span,
+        minFrames: Int,
+        rejected: Boolean,
+        podcastId: Long?,
+        now: Long,
+    ): NewAd? {
         val from = Fingerprinter.indexAt(span.startMs).coerceIn(0, hashes.size)
         val to = Fingerprinter.indexAt(span.endMs).coerceIn(from, hashes.size)
-        if (to - from < CATALOG_MIN_FRAMES || to - from > MAX_FRAMES) return null
+        if (to - from < minFrames || to - from > MAX_FRAMES) return null
         val slice = hashes.copyOfRange(from, to)
         val id = dao.insertCatalog(
             AdCatalogEntity(
@@ -443,13 +457,15 @@ class AdSkipRepository(
         if (ads.isEmpty()) return
         val seen = mutableSetOf<Long>()
         val found = mutableMapOf<Long, List<Span>>()
+        val minFrames = mutableMapOf<Long, Int>()
         for (episodeId in dao.searchableEpisodes(Fingerprinter.VERSION, exclude)) {
             if (isStopped()) break
             val fingerprint = dao.fingerprint(episodeId) ?: continue
+            val min = minFrames.getOrPut(fingerprint.podcastId) { catalogMinFrames(minFramesFor(fingerprint.podcastId)) }
             found[episodeId] = withContext(Dispatchers.Default) {
                 val index = RepeatMatcher.Index(Fingerprinter.fromBytes(fingerprint.hashes))
-                ads.flatMap { ad ->
-                    RepeatMatcher.find(ad.hashes, index, minOf(CATALOG_MIN_FRAMES, ad.hashes.size), ad.hashes.size)
+                ads.filter { it.hashes.size >= min }.flatMap { ad ->
+                    RepeatMatcher.find(ad.hashes, index, min, ad.hashes.size)
                         .map { m ->
                             seen += ad.id
                             Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd), ad.rejected)
@@ -477,7 +493,7 @@ class AdSkipRepository(
         for (entry in incoming) {
             if (entry.version != Fingerprinter.VERSION || entry.lastSeenAt < now - CATALOG_EXPIRY_MS) continue
             val ad = Fingerprinter.fromBytes(entry.hashes)
-            if (ad.size < CATALOG_MIN_FRAMES) continue
+            if (ad.size < LOWEST_MIN_FRAMES) continue
             val same = withContext(Dispatchers.Default) {
                 val index = RepeatMatcher.Index(ad)
                 existing.firstOrNull { (_, hashes) ->
@@ -548,13 +564,14 @@ class AdSkipRepository(
         val span = Span(segment.startMs, segment.endMs)
         val from = Fingerprinter.indexAt(span.startMs).coerceIn(0, hashes.size)
         val to = Fingerprinter.indexAt(span.endMs).coerceIn(from, hashes.size)
-        if (to - from < CATALOG_MIN_FRAMES) return
+        val minFrames = catalogMinFrames(minFramesFor(fingerprint.podcastId))
+        if (to - from < minFrames) return
         val slice = hashes.copyOfRange(from, to)
         val hits = withContext(Dispatchers.Default) {
             val index = RepeatMatcher.Index(slice)
             dao.catalog(Fingerprinter.VERSION).mapNotNull { entry ->
                 val ad = Fingerprinter.fromBytes(entry.hashes)
-                val matched = RepeatMatcher.find(ad, index, minOf(CATALOG_MIN_FRAMES, ad.size, slice.size), ad.size)
+                val matched = RepeatMatcher.find(ad, index, minOf(minFrames, ad.size, slice.size), ad.size)
                     .sumOf { it.length }
                 if (matched * 2 >= ad.size) NewAd(entry.id, ad, rejected) else null
             }
@@ -564,7 +581,7 @@ class AdSkipRepository(
             // Other downloads with the same audio stop skipping it too.
             if (rejected) searchDownloadsFor(hits, exclude = segment.episodeId)
         } else if (rejected) {
-            val added = addToCatalog(hashes, span, rejected = true, podcastId = fingerprint.podcastId, now = clock())
+            val added = addToCatalog(hashes, span, minFrames, rejected = true, podcastId = fingerprint.podcastId, now = clock())
             if (added != null) searchDownloadsFor(listOf(added), exclude = segment.episodeId)
         }
     }
@@ -611,12 +628,31 @@ class AdSkipRepository(
 
     private fun EpisodeSegmentEntity.toSpan() = Span(startMs, endMs, rejected)
 
+    /** The podcast's shortest repeat that counts as an ad, in hashes. */
+    private suspend fun minFramesFor(podcastId: Long): Int =
+        minRepeatMs(db.podcastDao().getSettings(podcastId)?.minAdSec) / Fingerprinter.HOP_MS
+
     companion object {
-        /** Repeats shorter than this are jingles and stingers, not ads. */
+        /** By default, repeats shorter than this are jingles and stingers, not ads. */
         const val MIN_REPEAT_MS = 20_000
         const val MAX_REPEAT_MS = 10 * 60_000
-        val MIN_FRAMES = MIN_REPEAT_MS / Fingerprinter.HOP_MS
         val MAX_FRAMES = MAX_REPEAT_MS / Fingerprinter.HOP_MS
+
+        /** The shortest ad, in seconds, a podcast can set instead of [MIN_REPEAT_MS]. */
+        val MIN_AD_SEC_RANGE = 5..300
+        private val LOWEST_MIN_FRAMES = MIN_AD_SEC_RANGE.first * 1000 / Fingerprinter.HOP_MS
+
+        /** A podcast's shortest ad, in ms, from its setting (null or out of range: the default). */
+        fun minRepeatMs(minAdSec: Int?): Int =
+            minAdSec?.takeIf { it in MIN_AD_SEC_RANGE }?.times(1000) ?: MIN_REPEAT_MS
+
+        /**
+         * The shortest catalog entry, and the least of one that must match, for a podcast whose
+         * shortest ad is [minFrames]: [CATALOG_MIN_FRAMES], or less when the podcast allows
+         * shorter ads. Entries that short only come from, and only apply to, such podcasts, so
+         * the shared catalog is unchanged for every other one.
+         */
+        fun catalogMinFrames(minFrames: Int): Int = minOf(CATALOG_MIN_FRAMES, minFrames)
 
         /** How many of the podcast's other episodes a new one is compared with. */
         const val COMPARE_WITH = 12

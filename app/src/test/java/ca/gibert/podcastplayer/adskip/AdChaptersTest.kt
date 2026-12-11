@@ -96,4 +96,15 @@ class AdChaptersTest {
         )
         assertEquals(emptyList(), SegmentMath.subtract(Span(100_000, 120_000), known))
     }
+
+    @Test
+    fun `shortest ad falls back to the default and only lowers the catalog floor`() {
+        assertEquals(AdSkipRepository.MIN_REPEAT_MS, AdSkipRepository.minRepeatMs(null))
+        assertEquals(AdSkipRepository.MIN_REPEAT_MS, AdSkipRepository.minRepeatMs(3))
+        assertEquals(37_000, AdSkipRepository.minRepeatMs(37))
+        val default = AdSkipRepository.MIN_REPEAT_MS / Fingerprinter.HOP_MS
+        assertEquals(AdSkipRepository.CATALOG_MIN_FRAMES, AdSkipRepository.catalogMinFrames(default))
+        assertEquals(AdSkipRepository.CATALOG_MIN_FRAMES, AdSkipRepository.catalogMinFrames(60_000 / Fingerprinter.HOP_MS))
+        assertEquals(10_000 / Fingerprinter.HOP_MS, AdSkipRepository.catalogMinFrames(10_000 / Fingerprinter.HOP_MS))
+    }
 }

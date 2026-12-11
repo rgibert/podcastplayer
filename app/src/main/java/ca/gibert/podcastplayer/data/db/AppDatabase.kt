@@ -27,7 +27,7 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         AdCatalogEntity::class,
         AdCheckEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -202,6 +202,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v13: per-podcast shortest ad. */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "podcast_settings", "minAdSec", "INTEGER")
+            }
+        }
+
         /** Columns from main's v6 and v7, for test databases of the ad-skip branch that skipped them. */
         private fun ensureMainColumns(db: SupportSQLiteDatabase) {
             addColumnIfMissing(db, "episodes", "episodeNumber", "INTEGER")
@@ -246,7 +253,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(
