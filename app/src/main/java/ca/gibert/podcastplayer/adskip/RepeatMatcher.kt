@@ -49,15 +49,46 @@ object RepeatMatcher {
         for (c in candidates) {
             val offset = c - a.size // j = i + offset
             for (m in verify(a, b, offset, minFrames, maxFrames)) {
-                // Neighbouring offsets find the same audio; keep the longest of overlapping finds.
-                val clash = matches.indexOfFirst { it.aStart < m.aEnd && m.aStart < it.aEnd }
+                // Neighbouring offsets find the same audio; keep the longest of those finds.
+                val clash = matches.indexOfFirst { sameFind(it, m) }
                 when {
                     clash < 0 -> matches += m
                     matches[clash].length < m.length -> matches[clash] = m
                 }
             }
         }
-        return matches.sortedBy { it.aStart }
+        return splitNeighbours(matches.sortedBy { it.aStart })
+    }
+
+    /**
+     * Whether two finds are the same stretch of audio at nearly the same alignment: most of each
+     * side overlaps. Back-to-back ads only touch at their edges, and the same ad heard twice in
+     * [b] overlaps in [a] only, so both stay separate finds.
+     */
+    internal fun sameFind(x: Match, y: Match): Boolean {
+        val shorter = minOf(x.length, y.length)
+        val aOverlap = minOf(x.aEnd, y.aEnd) - maxOf(x.aStart, y.aStart)
+        val bOverlap = minOf(x.bEnd, y.bEnd) - maxOf(x.bStart, y.bStart)
+        return aOverlap * 2 >= shorter && bOverlap * 2 >= shorter
+    }
+
+    /**
+     * The sliding window lets each find run up to half a window past its audio, so back-to-back
+     * ads overlap a little in [a]. Such neighbours (sorted by [Match.aStart]) are cut apart in the
+     * middle of their overlap, which is about where one ad ends and the next begins.
+     */
+    private fun splitNeighbours(sorted: List<Match>): List<Match> {
+        val out = sorted.toMutableList()
+        for (k in 1 until out.size) {
+            val prev = out[k - 1]
+            val next = out[k]
+            val overlap = prev.aEnd - next.aStart
+            if (overlap <= 0 || overlap * 2 >= minOf(prev.length, next.length)) continue
+            val cut = next.aStart + overlap / 2
+            out[k - 1] = prev.copy(aEnd = cut, bEnd = prev.bEnd - (prev.aEnd - cut))
+            out[k] = next.copy(aStart = cut, bStart = next.bStart + (cut - next.aStart))
+        }
+        return out
     }
 
     /** Matching runs when b[i + offset] is aligned with a[i]. */

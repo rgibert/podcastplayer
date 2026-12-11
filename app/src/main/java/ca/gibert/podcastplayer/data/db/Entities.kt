@@ -81,6 +81,11 @@ data class PodcastSettingsEntity(
     /** Commercial skipping for this podcast. Added in DB v8. */
     val adSkipMode: AdSkipMode = AdSkipMode.DEFAULT,
     /**
+     * Shortest repeated audio counted as an ad, in seconds; null for the default
+     * ([ca.gibert.podcastplayer.adskip.AdSkipRepository.MIN_REPEAT_MS]). Added in DB v13.
+     */
+    val minAdSec: Int? = null,
+    /**
      * The show's YouTube channel (`UC…` id); its uploads are matched to episodes by title and
      * date. Null means off. Added in DB v11.
      */

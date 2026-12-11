@@ -172,6 +172,15 @@ class BackupCodecTest {
     }
 
     @Test
+    fun `shortest ad round-trips and an unknown value restores the default`() {
+        val on = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3, minAdSec = 10))
+        assertEquals(10, on.toEntity(3).minAdSec)
+        val off = BackupPodcastSettings.from(PodcastSettingsEntity(podcastId = 3))
+        assertFalse(BackupCodec.encode(BackupFile(subscriptions = listOf(BackupPodcast("u", settings = off)))).contains("minAdSec"))
+        assertEquals(null, BackupPodcastSettings(minAdSec = 3).toEntity(3).minAdSec)
+    }
+
+    @Test
     fun `global skip ads setting round-trips and is optional`() {
         val file = BackupFile(adSkipMode = AdSkipMode.AUTO)
         assertEquals(AdSkipMode.AUTO, BackupCodec.decode(BackupCodec.encode(file)).adSkipMode)

@@ -73,4 +73,38 @@ class AdChaptersTest {
         val incoming = listOf(Span(21_000, 50_000))
         assertEquals(listOf(Span(0, 20_000, true), Span(21_000, 50_000)), SegmentMath.combine(existing, incoming))
     }
+
+    @Test
+    fun `mergeSame joins one ad found twice but keeps back-to-back ads apart`() {
+        val spans = listOf(
+            Span(100_000, 130_000), Span(100_800, 129_500), // ad 1, found by two episodes
+            Span(129_700, 160_000), // ad 2, touching ad 1
+            Span(160_000, 185_000), // ad 3
+        )
+        assertEquals(
+            listOf(Span(100_000, 130_000), Span(129_700, 160_000), Span(160_000, 185_000)),
+            SegmentMath.mergeSame(spans),
+        )
+    }
+
+    @Test
+    fun `subtract leaves the parts of a span not already covered`() {
+        val known = listOf(Span(90_000, 130_000), Span(150_000, 160_000))
+        assertEquals(
+            listOf(Span(130_000, 150_000), Span(160_000, 190_000)),
+            SegmentMath.subtract(Span(100_000, 190_000), known),
+        )
+        assertEquals(emptyList(), SegmentMath.subtract(Span(100_000, 120_000), known))
+    }
+
+    @Test
+    fun `shortest ad falls back to the default and only lowers the catalog floor`() {
+        assertEquals(AdSkipRepository.MIN_REPEAT_MS, AdSkipRepository.minRepeatMs(null))
+        assertEquals(AdSkipRepository.MIN_REPEAT_MS, AdSkipRepository.minRepeatMs(3))
+        assertEquals(37_000, AdSkipRepository.minRepeatMs(37))
+        val default = AdSkipRepository.MIN_REPEAT_MS / Fingerprinter.HOP_MS
+        assertEquals(AdSkipRepository.CATALOG_MIN_FRAMES, AdSkipRepository.catalogMinFrames(default))
+        assertEquals(AdSkipRepository.CATALOG_MIN_FRAMES, AdSkipRepository.catalogMinFrames(60_000 / Fingerprinter.HOP_MS))
+        assertEquals(10_000 / Fingerprinter.HOP_MS, AdSkipRepository.catalogMinFrames(10_000 / Fingerprinter.HOP_MS))
+    }
 }

@@ -28,6 +28,43 @@ object SegmentMath {
     }
 
     /**
+     * Merges spans that are mostly (half or more of the shorter) the same audio, e.g. one ad found
+     * by several episodes with slightly different edges. Spans that only touch or overlap a little,
+     * like back-to-back ads, stay separate. Flags are ignored.
+     */
+    fun mergeSame(spans: List<Span>): List<Span> {
+        val sorted = spans.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
+        val out = mutableListOf<Span>()
+        for (s in sorted) {
+            val last = out.lastOrNull()
+            if (last != null && overlapMs(last, s) * 2 >= minOf(last.lengthMs, s.lengthMs)) {
+                out[out.lastIndex] = Span(last.startMs, maxOf(last.endMs, s.endMs))
+            } else {
+                out += Span(s.startMs, s.endMs)
+            }
+        }
+        return out
+    }
+
+    /** The parts of [span] that none of [cut] covers, in order. */
+    fun subtract(span: Span, cut: List<Span>): List<Span> {
+        var pieces = listOf(span)
+        for (c in cut) {
+            pieces = pieces.flatMap { p ->
+                if (overlapMs(p, c) == 0L) {
+                    listOf(p)
+                } else {
+                    listOfNotNull(
+                        p.copy(endMs = c.startMs).takeIf { it.lengthMs > 0 },
+                        p.copy(startMs = c.endMs).takeIf { it.lengthMs > 0 },
+                    )
+                }
+            }
+        }
+        return pieces
+    }
+
+    /**
      * Adds [incoming] spans to an episode's [existing] ones.
      * - An incoming span that mostly (half or more) covers a rejected span's audio stays rejected:
      *   the user already said that audio isn't an ad.

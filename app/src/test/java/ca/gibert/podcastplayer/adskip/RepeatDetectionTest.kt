@@ -86,6 +86,41 @@ class RepeatDetectionTest {
     }
 
     @Test
+    fun `finds each of several back-to-back ads that the other episode has apart`() {
+        val ad1 = program(30.0, seed = 101)
+        val ad2 = program(30.0, seed = 102)
+        val ad3 = program(25.0, seed = 103)
+        val a = fingerprint(program(100.0, 1), ad1, ad2, ad3, program(100.0, 2))
+        val b = fingerprint(program(50.0, 3), ad2, program(40.0, 4), ad3, program(60.0, 5), ad1, program(80.0, 6))
+
+        val matches = RepeatMatcher.find(a, b, framesFor(20), framesFor(600))
+
+        assertEquals(3, matches.size, "matches: $matches")
+        val expected = listOf(100_000L to 130_000L, 130_000L to 160_000L, 160_000L to 185_000L)
+        for ((m, e) in matches.zip(expected)) {
+            assertTrue(abs(Fingerprinter.timeMs(m.aStart) - e.first) < 1_500, "start of $m")
+            assertTrue(abs(Fingerprinter.timeMs(m.aEnd) - e.second) < 1_500, "end of $m")
+        }
+        // Cut apart where they meet, not overlapping.
+        for ((x, y) in matches.zipWithNext()) assertTrue(x.aEnd <= y.aStart, "$x overlaps $y")
+    }
+
+    @Test
+    fun `a catalogued ad played twice in a row is found both times`() {
+        val ad = program(30.0, seed = 40)
+        val entry = fingerprint(program(10.0, 41), ad, program(10.0, 42))
+            .copyOfRange(Fingerprinter.indexAt(10_000), Fingerprinter.indexAt(40_000))
+        val episode = fingerprint(program(60.0, 43), ad, ad, program(60.0, 44))
+
+        val matches = RepeatMatcher.find(entry, RepeatMatcher.Index(episode), framesFor(15), entry.size)
+            .sortedBy { it.bStart }
+
+        assertEquals(2, matches.size, "matches: $matches")
+        assertTrue(abs(Fingerprinter.timeMs(matches[0].bStart) - 60_000) < 2_000, "first ${matches[0]}")
+        assertTrue(abs(Fingerprinter.timeMs(matches[1].bStart) - 90_000) < 2_000, "second ${matches[1]}")
+    }
+
+    @Test
     fun `unrelated episodes and silence do not match`() {
         val silence = FloatArray(60 * rate)
         val a = fingerprint(program(200.0, 10), silence)
