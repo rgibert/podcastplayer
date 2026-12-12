@@ -71,6 +71,7 @@ import ca.gibert.podcastplayer.data.db.PodcastSettingsEntity
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EpisodeList
+import ca.gibert.podcastplayer.ui.common.ExternalLinks
 import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
@@ -160,12 +161,12 @@ fun PodcastDetailScreen(
                             confirmDownloadAll = true
                         },
                     )
-                    podcast?.website?.let { site ->
+                    podcast?.website?.takeIf { ExternalLinks.isAllowed(it) }?.let { site ->
                         DropdownMenuItem(
                             text = { Text("Open website") },
                             onClick = {
                                 menu = false
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site))) }
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site.trim()))) }
                             },
                         )
                     }

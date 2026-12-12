@@ -53,6 +53,7 @@ import ca.gibert.podcastplayer.data.feed.Durations
 import ca.gibert.podcastplayer.data.feed.EpisodeNumbers
 import ca.gibert.podcastplayer.ui.common.Artwork
 import ca.gibert.podcastplayer.ui.common.EpisodeStatusLine
+import ca.gibert.podcastplayer.ui.common.ExternalLinks
 import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
@@ -211,7 +212,9 @@ fun LinkedText(spanned: Spanned, onSeek: (Long) -> Unit, modifier: Modifier = Mo
             view.setTextColor(textColor)
             view.setLinkTextColor(linkColor)
             view.text = ShowNotesFormatter.bindClicks(spanned, onSeek) { url ->
-                runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                if (ExternalLinks.isAllowed(url)) {
+                    runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()))) }
+                }
             }
         },
     )
