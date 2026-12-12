@@ -39,13 +39,16 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +70,7 @@ import ca.gibert.podcastplayer.data.feed.Durations
 import ca.gibert.podcastplayer.data.feed.EpisodeNumbers
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.SwipeAction
+import kotlin.math.abs
 
 /** Shared state every episode list needs: what's playing and what's queued. */
 data class EpisodeListContext(
@@ -181,6 +186,9 @@ private fun SelectionBar(count: Int, onClose: () -> Unit, onAction: (BulkAction)
     }
 }
 
+/** Fraction of the row width a swipe must travel before its action fires. */
+private const val SWIPE_ACTION_FRACTION = 0.45f
+
 @Composable
 private fun SwipeableEpisodeRow(
     item: EpisodeWithPodcast,
@@ -195,18 +203,35 @@ private fun SwipeableEpisodeRow(
 ) {
     val startAction = ctx.settings.swipeStartToEnd
     val endAction = ctx.settings.swipeEndToStart
-    val state = rememberSwipeToDismissBoxState(
+    // The state (and its confirm lambda) is remembered once, so read the
+    // latest values through State rather than capturing stale ones.
+    val currentStart by rememberUpdatedState(startAction)
+    val currentEnd by rememberUpdatedState(endAction)
+    val currentOnSwipe by rememberUpdatedState(onSwipe)
+    var rowWidth by remember { mutableFloatStateOf(0f) }
+    lateinit var state: SwipeToDismissBoxState
+    state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> onSwipe(startAction)
-                SwipeToDismissBoxValue.EndToStart -> onSwipe(endAction)
-                SwipeToDismissBoxValue.Settled -> Unit
+            // Material accepts a swipe on a short flick (very low velocity
+            // threshold), which made actions easy to trigger by accident
+            // while scrolling. Only act if the row was actually dragged
+            // far enough, regardless of fling speed.
+            val dragged = abs(runCatching { state.requireOffset() }.getOrDefault(0f))
+            val farEnough = rowWidth > 0f && dragged >= rowWidth * SWIPE_ACTION_FRACTION
+            if (farEnough) {
+                when (value) {
+                    SwipeToDismissBoxValue.StartToEnd -> currentOnSwipe(currentStart)
+                    SwipeToDismissBoxValue.EndToStart -> currentOnSwipe(currentEnd)
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
             }
-            false // always snap back; the action has been performed
+            false // always snap back; the action (if any) has been performed
         },
+        positionalThreshold = { totalDistance -> totalDistance * SWIPE_ACTION_FRACTION },
     )
     SwipeToDismissBox(
         state = state,
+        modifier = Modifier.onSizeChanged { rowWidth = it.width.toFloat() },
         enableDismissFromStartToEnd = !selectionMode && startAction != SwipeAction.NONE,
         enableDismissFromEndToStart = !selectionMode && endAction != SwipeAction.NONE,
         backgroundContent = {
