@@ -14,6 +14,7 @@ import ca.gibert.podcastplayer.data.db.EpisodeSegmentEntity
 import ca.gibert.podcastplayer.data.db.SegmentSource
 import ca.gibert.podcastplayer.data.db.resolve
 import ca.gibert.podcastplayer.data.settings.SettingsStore
+import io.sentry.ISpan
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -255,6 +256,7 @@ class AdSkipRepository(
         force: Boolean = false,
         isStopped: () -> Boolean = { false },
         onProgress: (Float) -> Unit = {},
+        trace: ISpan? = null,
     ): Boolean {
         val item = db.episodeDao().getWithPodcast(episodeId) ?: return false
         if (!force && modeFor(episodeId) == AdSkipMode.OFF) return false
@@ -263,7 +265,7 @@ class AdSkipRepository(
         // Chapters are cheap; fetch them too so downloaded episodes are ready offline.
         if (item.episode.chaptersUrl != null) {
             try {
-                loadFeedChapters(episodeId)
+                trace.child("ad_check.chapters") { loadFeedChapters(episodeId) }
             } catch (e: IOException) {
                 // Offline or a broken chapters link: the audio analysis still runs.
             } catch (e: kotlinx.serialization.SerializationException) {
@@ -277,7 +279,7 @@ class AdSkipRepository(
         } else {
             val path = item.download?.takeIf { item.isDownloaded }?.localPath ?: return false
             if (!File(path).exists()) return false
-            val fresh = fingerprint(episodeId, File(path), isStopped, onProgress)
+            val fresh = trace.child("ad_check.decode") { fingerprint(episodeId, File(path), isStopped, onProgress) }
             dao.upsertFingerprint(
                 EpisodeFingerprintEntity(
                     episodeId = episodeId,
@@ -297,33 +299,37 @@ class AdSkipRepository(
         val mine = mutableListOf<Span>()
 
         // 1. Known ads from the catalog, found in any podcast.
-        val fromCatalog = matchCatalog(hashes, catalogMinFrames(minFrames), now, isStopped)
+        val fromCatalog = trace.child("ad_check.match_catalog") {
+            matchCatalog(hashes, catalogMinFrames(minFrames), now, isStopped)
+        }
         mine += fromCatalog
 
         // 2. Audio shared with this podcast's other recent episodes; marked on both sides.
         val pairwise = mutableListOf<Span>()
         val theirRepeats = mutableMapOf<Long, List<Span>>()
         val others = dao.recentFingerprinted(podcastId, Fingerprinter.VERSION, episodeId, COMPARE_WITH)
-        for (otherId in others) {
-            if (isStopped()) return true
-            val other = dao.fingerprint(otherId) ?: continue
-            val otherHashes = Fingerprinter.fromBytes(other.hashes)
-            val maxFrames = minOf(MAX_FRAMES, minOf(hashes.size, otherHashes.size) / 2)
-            if (maxFrames < minFrames) continue
-            val matches = withContext(Dispatchers.Default) {
-                RepeatMatcher.find(hashes, otherHashes, minFrames, maxFrames)
+        trace.child("ad_check.match_repeats") {
+            for (otherId in others) {
+                if (isStopped()) return true
+                val other = dao.fingerprint(otherId) ?: continue
+                val otherHashes = Fingerprinter.fromBytes(other.hashes)
+                val maxFrames = minOf(MAX_FRAMES, minOf(hashes.size, otherHashes.size) / 2)
+                if (maxFrames < minFrames) continue
+                val matches = withContext(Dispatchers.Default) {
+                    RepeatMatcher.find(hashes, otherHashes, minFrames, maxFrames)
+                }
+                if (matches.isEmpty()) continue
+                val otherSegments = dao.segmentsFrom(otherId, SegmentSource.REPEAT).map { it.toSpan() }
+                val theirs = mutableListOf<Span>()
+                for (m in matches) {
+                    val there = Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd))
+                    // Audio the user already rejected in the other episode stays rejected here.
+                    val rejected = SegmentMath.coversRejected(otherSegments, there)
+                    pairwise += Span(Fingerprinter.timeMs(m.aStart), Fingerprinter.timeMs(m.aEnd), rejected)
+                    theirs += there.copy(rejected = rejected)
+                }
+                theirRepeats[otherId] = theirs
             }
-            if (matches.isEmpty()) continue
-            val otherSegments = dao.segmentsFrom(otherId, SegmentSource.REPEAT).map { it.toSpan() }
-            val theirs = mutableListOf<Span>()
-            for (m in matches) {
-                val there = Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd))
-                // Audio the user already rejected in the other episode stays rejected here.
-                val rejected = SegmentMath.coversRejected(otherSegments, there)
-                pairwise += Span(Fingerprinter.timeMs(m.aStart), Fingerprinter.timeMs(m.aEnd), rejected)
-                theirs += there.copy(rejected = rejected)
-            }
-            theirRepeats[otherId] = theirs
         }
         mine += pairwise
         storeAllRepeats(theirRepeats + (episodeId to mine))
@@ -344,7 +350,7 @@ class AdSkipRepository(
 
         // 4. Episodes checked earlier, of any podcast, may contain the new ads too. Their
         // fingerprints are stored, so this needs no decoding.
-        searchDownloadsFor(added, exclude = episodeId, isStopped = isStopped)
+        trace.child("ad_check.search_downloads") { searchDownloadsFor(added, exclude = episodeId, isStopped = isStopped) }
 
         dao.pruneFingerprints(podcastId, Fingerprinter.VERSION, KEEP_FINGERPRINTS)
         dao.pruneCatalog(Fingerprinter.VERSION, now - CATALOG_EXPIRY_MS)
