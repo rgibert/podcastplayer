@@ -5,6 +5,7 @@ import io.sentry.protocol.SentryException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.test.Test
@@ -32,8 +33,16 @@ class IgnoredErrorsTest {
     }
 
     @Test
+    fun ignoresConnectionAbortsAnywhereInTheCauseChain() {
+        val abort = SocketException("Software caused connection abort")
+        assertTrue(IgnoredErrors.isIgnored(abort))
+        assertTrue(IgnoredErrors.isIgnored(IOException("Source error", abort)))
+    }
+
+    @Test
     fun keepsOtherErrors() {
         assertFalse(IgnoredErrors.isIgnored(ConnectException("Connection refused")))
+        assertFalse(IgnoredErrors.isIgnored(SocketException("Connection reset")))
         assertFalse(IgnoredErrors.isIgnored(InterruptedIOException("interrupted")))
         assertFalse(IgnoredErrors.isIgnored(IllegalStateException("boom")))
     }
@@ -57,6 +66,14 @@ class IgnoredErrorsTest {
         assertNull(IgnoredErrors.filter(SentryEvent(RuntimeException("outer", SocketTimeoutException("timeout")))))
         val event = SentryEvent().apply {
             exceptions = listOf(SentryException().apply { type = "SocketTimeoutException"; value = "timeout" })
+        }
+        assertNull(IgnoredErrors.filter(event))
+    }
+
+    @Test
+    fun beforeSendDropsConnectionAbortEvents() {
+        val event = SentryEvent().apply {
+            exceptions = listOf(SentryException().apply { type = "SocketException"; value = "Software caused connection abort" })
         }
         assertNull(IgnoredErrors.filter(event))
     }
