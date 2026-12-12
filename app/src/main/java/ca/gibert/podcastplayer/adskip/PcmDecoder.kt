@@ -4,6 +4,7 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import io.sentry.Sentry
 import java.io.IOException
 import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
@@ -22,9 +23,17 @@ object PcmDecoder {
     private const val PREROLL_MS = 1_000L
 
     /**
+     * How many times a run starts a new codec after the old one fails. The platform MP3 decoder
+     * sometimes stops with an unknown, non-recoverable error part-way through a file that plays
+     * and decodes fine otherwise (PODCASTPLAYER-A).
+     */
+    internal const val MAX_CODEC_RESTARTS = 3
+
+    /**
      * Returns the file's [Fingerprinter] hashes. [isStopped] is polled so a cancelled worker
      * stops promptly; [onProgress] gets the fraction of the file read so far (0..1).
-     * Throws [IOException] for files the platform can't decode.
+     * Throws [IOException] for files the platform can't decode. When the codec fails part-way,
+     * a new one carries on from the hashes so far, up to [MAX_CODEC_RESTARTS] times.
      *
      * Resumable: [onCheckpoint] gets the hashes so far every 20 seconds or so and once more when
      * stopped (just before the [CancellationException]). Passing them back as [resume] carries on
@@ -37,9 +46,55 @@ object PcmDecoder {
         resume: IntArray? = null,
         onCheckpoint: suspend (IntArray) -> Unit = {},
     ): IntArray {
+        var from = resume
+        var skipPastUs = NO_SKIP
+        var lastFailureUs = NO_SKIP
+        var restarts = 0
+        while (true) {
+            try {
+                return decode(path, isStopped, onProgress, from, skipPastUs, onCheckpoint)
+            } catch (f: CodecFailure) {
+                val plan = nextRestart(restarts, f.sampleTimeUs, lastFailureUs)
+                    ?: throw f.toIOException(restarts)
+                restarts++
+                // A codec that stops twice on the same input is stopped by that input: go past it,
+                // leaving a short quiet gap in the hashes, rather than failing the whole check.
+                skipPastUs = plan
+                lastFailureUs = f.sampleTimeUs
+                from = f.hashes
+                onCheckpoint(f.hashes)
+                Sentry.addBreadcrumb(
+                    "Decoder failed at ${f.sampleTimeUs / 1000} ms (error ${f.cause.errorCode}); " +
+                        "restart $restarts${if (plan != NO_SKIP) ", skipping that frame" else ""}",
+                )
+            }
+        }
+    }
+
+    internal const val NO_SKIP = -1L
+
+    /**
+     * After a codec failure at [failedAtUs], returns where the next try skips to ([NO_SKIP] to
+     * carry on from the last hashes), or null once [restarts] is used up.
+     */
+    internal fun nextRestart(restarts: Int, failedAtUs: Long, lastFailureUs: Long): Long? = when {
+        restarts >= MAX_CODEC_RESTARTS -> null
+        failedAtUs >= 0 && failedAtUs == lastFailureUs -> failedAtUs
+        else -> NO_SKIP
+    }
+
+    private suspend fun decode(
+        path: String,
+        isStopped: () -> Boolean,
+        onProgress: (Float) -> Unit,
+        resume: IntArray?,
+        skipPastUs: Long,
+        onCheckpoint: suspend (IntArray) -> Unit,
+    ): IntArray {
         val resumeFrom = resume?.size ?: 0
         val fingerprinter = Fingerprinter(resume?.takeIf { it.isNotEmpty() })
-        var aligned = resumeFrom == 0
+        var aligned = resumeFrom == 0 && skipPastUs == NO_SKIP
+        var sampleTimeUs = NO_SKIP
         var lastCheckpoint = System.nanoTime()
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -55,7 +110,9 @@ object PcmDecoder {
             codec = decoder
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
-            if (resumeFrom > 0) {
+            if (skipPastUs != NO_SKIP) {
+                extractor.seekTo(skipPastUs + 1, MediaExtractor.SEEK_TO_NEXT_SYNC)
+            } else if (resumeFrom > 0) {
                 val fromMs = Fingerprinter.timeMs(resumeFrom) - PREROLL_MS
                 if (fromMs > 0) extractor.seekTo(fromMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
@@ -93,6 +150,7 @@ object PcmDecoder {
                             inputDone = true
                         } else {
                             val timeUs = extractor.sampleTime
+                            sampleTimeUs = timeUs
                             decoder.queueInputBuffer(inIndex, 0, size, timeUs, 0)
                             extractor.advance()
                             if (durationUs > 0) onProgress((timeUs.toFloat() / durationUs).coerceIn(0f, 1f))
@@ -142,13 +200,8 @@ object PcmDecoder {
             // Extends IllegalStateException, so it must be let through before the catch below.
             throw e
         } catch (e: MediaCodec.CodecException) {
-            // Extends IllegalStateException; its details say why the codec gave up.
-            throw IOException(
-                "Audio could not be decoded (${codec?.name}, error ${e.errorCode}, " +
-                    "transient ${e.isTransient}, recoverable ${e.isRecoverable}, " +
-                    "resumed ${resumeFrom > 0}): ${e.diagnosticInfo}",
-                e,
-            )
+            // Extends IllegalStateException. The caller starts a new codec and carries on.
+            throw CodecFailure(e, fingerprinter.snapshot(), sampleTimeUs, codec?.name, resumeFrom > 0)
         } catch (e: IllegalStateException) {
             throw IOException("Audio could not be decoded", e)
         } catch (e: IllegalArgumentException) {
@@ -160,5 +213,21 @@ object PcmDecoder {
             }
             extractor.release()
         }
+    }
+
+    /** A codec failed mid-run; [hashes] are those made before it did. */
+    private class CodecFailure(
+        override val cause: MediaCodec.CodecException,
+        val hashes: IntArray,
+        val sampleTimeUs: Long,
+        val codecName: String?,
+        val resumed: Boolean,
+    ) : Exception(cause) {
+        fun toIOException(restarts: Int) = IOException(
+            "Audio could not be decoded ($codecName, error ${cause.errorCode}, " +
+                "transient ${cause.isTransient}, recoverable ${cause.isRecoverable}, " +
+                "resumed $resumed, restarts $restarts, at ${sampleTimeUs / 1000} ms): ${cause.diagnosticInfo}",
+            cause,
+        )
     }
 }
