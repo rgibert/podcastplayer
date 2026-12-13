@@ -528,7 +528,7 @@ private fun AdSkipBar(episodeId: Long) {
     ) {
         if (skipped != null) {
             Text(
-                "Skipped ${Durations.format((segment.endMs - segment.startMs) / 1000)} ad",
+                "Skipped ${Durations.format(skipped.lengthMs / 1000)} ad",
                 style = MaterialTheme.typography.bodyMedium,
             )
             TextButton(onClick = { c.adSkipper.undo(skipped) }) { Text("Undo") }

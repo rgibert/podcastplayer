@@ -27,8 +27,13 @@ class AdSkipper(
     /** The ad under the play head, while it plays (button mode, or after an undo). */
     data class Active(val episodeId: Long, val segment: EpisodeSegmentEntity)
 
-    /** An automatic skip, offered for undo. */
-    data class Skipped(val episodeId: Long, val segment: EpisodeSegmentEntity)
+    /**
+     * An automatic skip, offered for undo: from the start of [segment] to [toMs], past any ads
+     * right after it.
+     */
+    data class Skipped(val episodeId: Long, val segment: EpisodeSegmentEntity, val toMs: Long = segment.endMs) {
+        val lengthMs: Long get() = toMs - segment.startMs
+    }
 
     private var episodeId: Long? = null
     private var segments: List<EpisodeSegmentEntity> = emptyList()
@@ -78,19 +83,28 @@ class AdSkipper(
     /** Called often while playing. Returns true when it jumped over an ad. */
     fun onPosition(positionMs: Long): Boolean {
         val id = episodeId
-        val seg = segmentAt(positionMs)
+        // Only skip an ad that starts playing, not one the user scrubbed into the middle of,
+        // and only once, so after Undo (or seeking back) it plays. Ads can overlap (one found
+        // by its audio, another by a chapter), so any of those under the play head may qualify.
+        val skippable = if (mode == AdSkipMode.AUTO) {
+            segmentsAt(positionMs).firstOrNull { it.id !in skippedOnce && positionMs - it.startMs < ENTER_WINDOW_MS }
+        } else {
+            null
+        }
+        val seg = skippable ?: segmentAt(positionMs)
         if (id == null || seg == null) {
             _active.value = null
             return false
         }
-        // Only skip an ad that starts playing, not one the user scrubbed into the middle of,
-        // and only once, so after Undo (or seeking back) it plays.
-        if (mode == AdSkipMode.AUTO && seg.id !in skippedOnce && positionMs - seg.startMs < ENTER_WINDOW_MS) {
+        if (skippable != null) {
             val target = seek ?: return false
-            skippedOnce += seg.id
+            // The whole break goes in one jump: the ads right after this one are skipped too,
+            // rather than landing in (or past the start of) the next and playing it.
+            val (end, chained) = breakFrom(seg) { it.id !in skippedOnce }
+            skippedOnce += chained
             _active.value = null
-            target(seg.endMs)
-            val event = Skipped(id, seg)
+            target(end)
+            val event = Skipped(id, seg, end)
             _lastSkip.value = event
             _skips.tryEmit(event)
             clearJob?.cancel()
@@ -106,14 +120,15 @@ class AdSkipper(
     }
 
     /** End of the ad at [positionMs], so skip-forward can jump past it. */
-    fun segmentEndAt(positionMs: Long): Long? = segmentAt(positionMs)?.endMs
+    fun segmentEndAt(positionMs: Long): Long? = segmentAt(positionMs)?.let { breakFrom(it).first }
 
     fun skipActive() {
         val a = _active.value ?: return
         if (a.episodeId != episodeId) return
-        skippedOnce += a.segment.id
+        val (end, chained) = breakFrom(a.segment)
+        skippedOnce += chained
         _active.value = null
-        seek?.invoke(a.segment.endMs)
+        seek?.invoke(end)
     }
 
     /** Goes back to the start of an automatically skipped ad and lets it play. */
@@ -132,8 +147,30 @@ class AdSkipper(
         scope.launch { rejectSegment(segment.id) }
     }
 
-    private fun segmentAt(positionMs: Long): EpisodeSegmentEntity? =
-        segments.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs - END_SLACK_MS }
+    private fun segmentsAt(positionMs: Long): List<EpisodeSegmentEntity> =
+        segments.filter { positionMs >= it.startMs && positionMs < it.endMs - END_SLACK_MS }
+
+    private fun segmentAt(positionMs: Long): EpisodeSegmentEntity? = segmentsAt(positionMs).firstOrNull()
+
+    /**
+     * Where the ad break that [first] starts ends: past every ad that overlaps it or starts within
+     * [CHAIN_GAP_MS] of its end, and of those ads in turn, among the ones [include] accepts.
+     * Returns that end and the ids of the ads it covers, [first] included.
+     */
+    private fun breakFrom(
+        first: EpisodeSegmentEntity,
+        include: (EpisodeSegmentEntity) -> Boolean = { true },
+    ): Pair<Long, Set<Long>> {
+        var end = first.endMs
+        val ids = mutableSetOf(first.id)
+        // Sorted by start, so one pass follows the chain however long it is.
+        for (s in segments.sortedBy { it.startMs }) {
+            if (s.id in ids || s.startMs > end + CHAIN_GAP_MS || s.endMs <= end || !include(s)) continue
+            end = s.endMs
+            ids += s.id
+        }
+        return end to ids
+    }
 
     companion object {
         /** How far into an ad playback may be for it still to be skipped automatically. */
@@ -142,5 +179,8 @@ class AdSkipper(
         /** The last second of an ad isn't worth skipping. */
         const val END_SLACK_MS = 1_000L
         const val UNDO_WINDOW_MS = 8_000L
+
+        /** Ads this close together are one break, skipped in one jump. */
+        const val CHAIN_GAP_MS = 3_000L
     }
 }

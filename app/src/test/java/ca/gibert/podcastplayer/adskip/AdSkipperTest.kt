@@ -79,6 +79,48 @@ class AdSkipperTest {
     }
 
     @Test
+    fun `back-to-back ads are skipped in one jump, even when they overlap or have small gaps`() {
+        val ads = listOf(
+            ad,
+            ad.copy(id = 8, startMs = 121_500, endMs = 150_000), // 1.5 s after the first
+            ad.copy(id = 9, startMs = 140_000, endMs = 175_000, source = SegmentSource.CHAPTER_FEED), // overlaps
+            ad.copy(id = 10, startMs = 200_000, endMs = 230_000), // a later break
+        )
+        skipper.bind(1, ads, AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(60_300))
+        assertEquals(listOf(175_000L), seeks)
+        assertEquals(115_000L, skipper.lastSkip.value!!.lengthMs)
+        // Nothing left to skip where it landed; the next break is skipped by itself.
+        assertFalse(skipper.onPosition(175_100))
+        assertTrue(skipper.onPosition(200_200))
+        assertEquals(listOf(175_000L, 230_000L), seeks)
+        // Skip forward and the Skip button cover the whole break too.
+        assertEquals(175_000L, skipper.segmentEndAt(90_000))
+    }
+
+    @Test
+    fun `an ad that began under an overlapping one is still skipped as it starts`() {
+        val chapter = ad.copy(id = 8, startMs = 50_000, endMs = 100_000, source = SegmentSource.CHAPTER_FEED)
+        skipper.bind(1, listOf(chapter, ad.copy(startMs = 95_000, endMs = 125_000)), AdSkipMode.BUTTON)
+        skipper.onPosition(70_000) // scrubbed into the chapter: no automatic skip
+        skipper.bind(1, listOf(chapter, ad.copy(startMs = 95_000, endMs = 125_000)), AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(95_400))
+        assertEquals(listOf(125_000L), seeks)
+    }
+
+    @Test
+    fun `undo of a break plays all of it`() {
+        val second = ad.copy(id = 8, startMs = 120_000, endMs = 150_000)
+        skipper.bind(1, listOf(ad, second), AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(60_100))
+        skipper.undo(skipper.lastSkip.value!!)
+        assertEquals(listOf(150_000L, 60_000L), seeks)
+        assertFalse(skipper.onPosition(60_200))
+        assertFalse(skipper.onPosition(120_100))
+        assertEquals(second, skipper.active.value?.segment)
+    }
+
+    @Test
     fun `an unresolved Default is treated as off`() {
         skipper.bind(1, listOf(ad), AdSkipMode.DEFAULT)
         assertFalse(skipper.onPosition(60_100))

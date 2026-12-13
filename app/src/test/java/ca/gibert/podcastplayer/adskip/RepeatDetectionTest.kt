@@ -106,6 +106,29 @@ class RepeatDetectionTest {
     }
 
     @Test
+    fun `a short ad in a break of several is found at the neighbour minimum`() {
+        val ad1 = program(30.0, seed = 111)
+        val spot = program(15.0, seed = 112)
+        val ad3 = program(30.0, seed = 113)
+        val ad4 = program(60.0, seed = 114)
+        val a = fingerprint(program(100.0, 1), ad1, spot, ad3, ad4, program(100.0, 2))
+        val b = fingerprint(program(50.0, 3), ad3, program(40.0, 4), spot, program(60.0, 5), ad1, program(30.0, 6), ad4, program(30.0, 7))
+
+        val minFrames = framesFor(20)
+        val matches = RepeatMatcher.find(a, b, AdSkipRepository.NEIGHBOUR_MIN_FRAMES, framesFor(600))
+
+        assertEquals(4, matches.size, "matches: $matches")
+        val spans = matches.map { Span(Fingerprinter.timeMs(it.aStart), Fingerprinter.timeMs(it.aEnd)) }
+        val (long, short) = matches.zip(spans).partition { it.first.length >= minFrames }
+        assertEquals(1, short.size)
+        assertEquals(short.map { it.second }, SegmentMath.nextToAds(short.map { it.second }, long.map { it.second }))
+        // Together they cover the break as one span, ready to skip in one go.
+        val union = SegmentMath.union(spans)
+        assertEquals(1, union.size, "union: $union")
+        assertTrue(abs(union.single().startMs - 100_000) < 1_500 && abs(union.single().endMs - 235_000) < 1_500, "union: $union")
+    }
+
+    @Test
     fun `a catalogued ad played twice in a row is found both times`() {
         val ad = program(30.0, seed = 40)
         val entry = fingerprint(program(10.0, 41), ad, program(10.0, 42))

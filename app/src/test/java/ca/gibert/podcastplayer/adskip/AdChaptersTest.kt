@@ -98,6 +98,19 @@ class AdChaptersTest {
     }
 
     @Test
+    fun `short repeats count only next to an ad, along a chain of them`() {
+        val ads = listOf(Span(100_000, 130_000), Span(500_000, 530_000, rejected = true))
+        val short = listOf(
+            Span(130_800, 145_000), // right after the ad
+            Span(145_500, 160_000), // after that one
+            Span(300_000, 312_000), // on its own: a jingle
+            Span(530_500, 545_000), // next to a rejected span only
+        )
+        assertEquals(listOf(short[0], short[1]), SegmentMath.nextToAds(short, ads))
+        assertEquals(emptyList(), SegmentMath.nextToAds(short.drop(2), ads))
+    }
+
+    @Test
     fun `shortest ad falls back to the default and only lowers the catalog floor`() {
         assertEquals(AdSkipRepository.MIN_REPEAT_MS, AdSkipRepository.minRepeatMs(null))
         assertEquals(AdSkipRepository.MIN_REPEAT_MS, AdSkipRepository.minRepeatMs(3))

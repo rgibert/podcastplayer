@@ -83,6 +83,26 @@ object SegmentMath {
         return (rejected + accepted).sortedBy { it.startMs }
     }
 
+    /**
+     * The [candidates] (shorter repeats) that are part of an ad break: within [gapMs] of one of
+     * the [ads], or of a candidate already kept, so a run of short ads next to a long one is kept
+     * whole. Kept in the order given.
+     */
+    fun nextToAds(candidates: List<Span>, ads: List<Span>, gapMs: Long = JOIN_GAP_MS): List<Span> {
+        fun near(x: Span, y: Span) = x.startMs <= y.endMs + gapMs && y.startMs <= x.endMs + gapMs
+        val anchors = ads.filter { !it.rejected }.toMutableList()
+        val left = candidates.toMutableList()
+        val kept = mutableSetOf<Span>()
+        while (true) {
+            val next = left.filter { c -> anchors.any { near(it, c) } }
+            if (next.isEmpty()) break
+            left -= next.toSet()
+            anchors += next
+            kept += next
+        }
+        return candidates.filter { it in kept }
+    }
+
     /** Whether [range] (e.g. matched audio in another episode) mostly covers a rejected span. */
     fun coversRejected(spans: List<Span>, range: Span): Boolean =
         spans.any { it.rejected && overlapMs(it, range) * 2 >= minOf(it.lengthMs, range.lengthMs) }
