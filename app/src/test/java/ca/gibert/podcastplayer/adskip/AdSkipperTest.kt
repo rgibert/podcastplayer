@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 class AdSkipperTest {
     private val rejected = mutableListOf<Long>()
     private val seeks = mutableListOf<Long>()
-    private val skipper = AdSkipper(CoroutineScope(Dispatchers.Unconfined)) { rejected += it }.also {
+    private val skipper = AdSkipper(CoroutineScope(Dispatchers.Unconfined), rejectSegment = { rejected += it }).also {
         it.attach { ms -> seeks += ms }
     }
     private val ad = EpisodeSegmentEntity(id = 7, episodeId = 1, startMs = 60_000, endMs = 120_000, source = SegmentSource.REPEAT)
@@ -80,6 +80,29 @@ class AdSkipperTest {
         skipper.onSeek(90_000)
         assertFalse(skipper.onPosition(90_000))
         assertEquals(emptyList(), seeks)
+    }
+
+    @Test
+    fun `playing the same episode again skips its pre-roll again`() {
+        val preroll = ad.copy(id = 14, startMs = 0, endMs = 45_000)
+        skipper.load(1)
+        skipper.bind(1, listOf(preroll), AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(100))
+        skipper.load(1)
+        assertTrue(skipper.onPosition(100))
+        assertEquals(listOf(45_000L, 45_000L), seeks)
+    }
+
+    @Test
+    fun `a new episode doesn't use the previous one's ads before its own arrive`() {
+        val preroll = ad.copy(id = 15, startMs = 0, endMs = 45_000)
+        skipper.bind(1, listOf(ad), AdSkipMode.AUTO)
+        assertFalse(skipper.onPosition(90_000))
+        skipper.load(2)
+        assertFalse(skipper.onPosition(100))
+        skipper.bind(2, listOf(preroll.copy(episodeId = 2)), AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(1_200))
+        assertEquals(listOf(45_000L), seeks)
     }
 
     @Test

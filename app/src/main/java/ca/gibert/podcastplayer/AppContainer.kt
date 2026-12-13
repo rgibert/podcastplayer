@@ -165,7 +165,11 @@ class AppContainer(context: Context) {
 
 
     /** Shared by the playback service (which drives it) and the player UI. */
-    val adSkipper = AdSkipper(appScope) { adSkipRepository.reject(it) }
+    val adSkipper = AdSkipper(
+        appScope,
+        rejectSegment = { adSkipRepository.reject(it) },
+        log = { io.sentry.Sentry.addBreadcrumb(it, "ad_skip") },
+    )
 
     val mediaItems = MediaItemFactory(db)
     val sleepTimer = SleepTimer(appContext, settings)
