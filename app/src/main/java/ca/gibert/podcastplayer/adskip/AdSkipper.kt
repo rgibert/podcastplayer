@@ -42,6 +42,15 @@ class AdSkipper(
     private var seek: ((Long) -> Unit)? = null
     private var clearJob: Job? = null
 
+    /**
+     * Where playback last started playing straight on from: the episode's first position, or
+     * where a seek landed. Null until the first position after a change of episode.
+     */
+    private var playedFrom: Long? = null
+
+    /** True while [playedFrom] is where the episode started (no seek since). */
+    private var playedFromStart = false
+
     private val _active = MutableStateFlow<Active?>(null)
     val active: StateFlow<Active?> = _active.asStateFlow()
 
@@ -69,6 +78,8 @@ class AdSkipper(
         if (episodeId != this.episodeId) {
             skippedOnce.clear()
             _lastSkip.value = null
+            playedFrom = null
+            playedFromStart = false
         }
         this.episodeId = episodeId
         val m = if (mode == AdSkipMode.DEFAULT) AdSkipMode.OFF else mode // callers pass a resolved mode
@@ -80,14 +91,24 @@ class AdSkipper(
         }
     }
 
+    /** A seek (by the user or by a skip) landed at [positionMs]. */
+    fun onSeek(positionMs: Long) {
+        playedFrom = positionMs
+        playedFromStart = false
+    }
+
     /** Called often while playing. Returns true when it jumped over an ad. */
     fun onPosition(positionMs: Long): Boolean {
         val id = episodeId
+        if (playedFrom == null) {
+            playedFrom = positionMs
+            playedFromStart = true
+        }
         // Only skip an ad that starts playing, not one the user scrubbed into the middle of,
         // and only once, so after Undo (or seeking back) it plays. Ads can overlap (one found
         // by its audio, another by a chapter), so any of those under the play head may qualify.
         val skippable = if (mode == AdSkipMode.AUTO) {
-            segmentsAt(positionMs).firstOrNull { it.id !in skippedOnce && positionMs - it.startMs < ENTER_WINDOW_MS }
+            segmentsAt(positionMs).firstOrNull { it.id !in skippedOnce && playedInto(it, positionMs) }
         } else {
             null
         }
@@ -145,6 +166,19 @@ class AdSkipper(
         if (_active.value?.segment?.id == segment.id) _active.value = null
         if (_lastSkip.value?.segment?.id == segment.id) _lastSkip.value = null
         scope.launch { rejectSegment(segment.id) }
+    }
+
+    /**
+     * True when playback reached [seg] by playing rather than by a seek into its middle: it is
+     * just starting, playback has run on from before its start (its segment can arrive late,
+     * e.g. chapters fetched once the episode plays), or it opens the episode and playback
+     * started inside it (the intro skip, or a resume, landing in a pre-roll).
+     */
+    private fun playedInto(seg: EpisodeSegmentEntity, positionMs: Long): Boolean {
+        if (positionMs - seg.startMs < ENTER_WINDOW_MS) return true
+        val from = playedFrom ?: return false
+        if (from <= seg.startMs + ENTER_WINDOW_MS) return true
+        return playedFromStart && seg.startMs <= ENTER_WINDOW_MS
     }
 
     private fun segmentsAt(positionMs: Long): List<EpisodeSegmentEntity> =

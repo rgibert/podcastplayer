@@ -385,6 +385,14 @@ class PlaybackService : MediaSessionService() {
             if (playbackState == Player.STATE_ENDED) handleEnded()
         }
 
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) container.adSkipper.onSeek(newPosition.positionMs)
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
             readId3Chapters(tracks)
         }

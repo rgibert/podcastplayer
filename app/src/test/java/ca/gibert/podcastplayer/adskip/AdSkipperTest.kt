@@ -45,6 +45,44 @@ class AdSkipperTest {
     }
 
     @Test
+    fun `a pre-roll is skipped when the intro skip starts playback inside it`() {
+        val preroll = ad.copy(id = 11, startMs = 0, endMs = 45_000)
+        skipper.bind(1, listOf(preroll), AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(10_200))
+        assertEquals(listOf(45_000L), seeks)
+    }
+
+    @Test
+    fun `an ad whose segment arrives late is still skipped if playback ran into it`() {
+        val preroll = ad.copy(id = 12, startMs = 0, endMs = 45_000)
+        skipper.bind(1, emptyList(), AdSkipMode.AUTO)
+        assertFalse(skipper.onPosition(200))
+        assertFalse(skipper.onPosition(6_000))
+        skipper.bind(1, listOf(preroll), AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(6_250))
+        assertEquals(listOf(45_000L), seeks)
+    }
+
+    @Test
+    fun `seeking into a pre-roll does not skip it`() {
+        val preroll = ad.copy(id = 13, startMs = 0, endMs = 45_000)
+        skipper.bind(1, listOf(preroll), AdSkipMode.AUTO)
+        skipper.onSeek(20_000)
+        assertFalse(skipper.onPosition(20_000))
+        assertEquals(preroll, skipper.active.value?.segment)
+        assertEquals(emptyList(), seeks)
+    }
+
+    @Test
+    fun `seeking into the middle of a later ad does not skip it`() {
+        skipper.bind(1, listOf(ad), AdSkipMode.AUTO)
+        assertFalse(skipper.onPosition(1_000))
+        skipper.onSeek(90_000)
+        assertFalse(skipper.onPosition(90_000))
+        assertEquals(emptyList(), seeks)
+    }
+
+    @Test
     fun `button mode never skips by itself`() {
         skipper.bind(1, listOf(ad), AdSkipMode.BUTTON)
         assertFalse(skipper.onPosition(60_000))
