@@ -22,6 +22,8 @@ class AdSkipper(
     private val scope: CoroutineScope,
     /** Persists a "Not an ad" ([AdSkipRepository.reject]). */
     private val rejectSegment: suspend (Long) -> Unit,
+    /** Notes skip decisions (Sentry breadcrumbs), to diagnose ads that weren't skipped. */
+    private val log: (String) -> Unit = {},
 ) {
 
     /** The ad under the play head, while it plays (button mode, or after an undo). */
@@ -41,6 +43,18 @@ class AdSkipper(
     private val skippedOnce = mutableSetOf<Long>()
     private var seek: ((Long) -> Unit)? = null
     private var clearJob: Job? = null
+
+    /**
+     * Where playback last started playing straight on from: the episode's first position, or
+     * where a seek landed. Null until the first position after a change of episode.
+     */
+    private var playedFrom: Long? = null
+
+    /** True while [playedFrom] is where the episode started (no seek since). */
+    private var playedFromStart = false
+
+    /** Ads already logged as played without an automatic skip, to log each once. */
+    private val loggedNotSkipped = mutableSetOf<Long>()
 
     private val _active = MutableStateFlow<Active?>(null)
     val active: StateFlow<Active?> = _active.asStateFlow()
@@ -64,12 +78,32 @@ class AdSkipper(
         bind(null, emptyList(), AdSkipMode.OFF)
     }
 
+    /**
+     * An episode was loaded into the player, possibly the same one again (played once more
+     * after it ended): it starts afresh, so its ads are skipped again. Its segments come with
+     * the next [bind]; until then nothing is skipped rather than using the previous episode's.
+     */
+    fun load(episodeId: Long?) {
+        if (episodeId != this.episodeId) {
+            segments = emptyList()
+            mode = AdSkipMode.OFF
+        }
+        this.episodeId = episodeId
+        reset()
+    }
+
+    private fun reset() {
+        skippedOnce.clear()
+        loggedNotSkipped.clear()
+        _lastSkip.value = null
+        _active.value = null
+        playedFrom = null
+        playedFromStart = false
+    }
+
     /** The loaded episode, its segments and its podcast's mode. */
     fun bind(episodeId: Long?, segments: List<EpisodeSegmentEntity>, mode: AdSkipMode) {
-        if (episodeId != this.episodeId) {
-            skippedOnce.clear()
-            _lastSkip.value = null
-        }
+        if (episodeId != this.episodeId) reset()
         this.episodeId = episodeId
         val m = if (mode == AdSkipMode.DEFAULT) AdSkipMode.OFF else mode // callers pass a resolved mode
         this.segments = if (m == AdSkipMode.OFF) emptyList() else segments.filter { !it.rejected }
@@ -80,14 +114,24 @@ class AdSkipper(
         }
     }
 
+    /** A seek (by the user or by a skip) landed at [positionMs]. */
+    fun onSeek(positionMs: Long) {
+        playedFrom = positionMs
+        playedFromStart = false
+    }
+
     /** Called often while playing. Returns true when it jumped over an ad. */
     fun onPosition(positionMs: Long): Boolean {
         val id = episodeId
+        if (playedFrom == null) {
+            playedFrom = positionMs
+            playedFromStart = true
+        }
         // Only skip an ad that starts playing, not one the user scrubbed into the middle of,
         // and only once, so after Undo (or seeking back) it plays. Ads can overlap (one found
         // by its audio, another by a chapter), so any of those under the play head may qualify.
         val skippable = if (mode == AdSkipMode.AUTO) {
-            segmentsAt(positionMs).firstOrNull { it.id !in skippedOnce && positionMs - it.startMs < ENTER_WINDOW_MS }
+            segmentsAt(positionMs).firstOrNull { it.id !in skippedOnce && playedInto(it, positionMs) }
         } else {
             null
         }
@@ -104,6 +148,7 @@ class AdSkipper(
             skippedOnce += chained
             _active.value = null
             target(end)
+            log("Ad skipped: ${seg.source} ${seg.startMs}-${seg.endMs} ms at $positionMs ms, to $end ms")
             val event = Skipped(id, seg, end)
             _lastSkip.value = event
             _skips.tryEmit(event)
@@ -113,6 +158,13 @@ class AdSkipper(
                 if (_lastSkip.value == event) _lastSkip.value = null
             }
             return true
+        }
+        if (mode == AdSkipMode.AUTO && loggedNotSkipped.add(seg.id)) {
+            val why = if (seg.id in skippedOnce) "already skipped or undone" else "entered by a seek"
+            log(
+                "Ad not skipped ($why): ${seg.source} ${seg.startMs}-${seg.endMs} ms at $positionMs ms, " +
+                    "playing from ${playedFrom} ms" + if (playedFromStart) " (episode start)" else "",
+            )
         }
         val a = Active(id, seg)
         if (_active.value != a) _active.value = a
@@ -145,6 +197,19 @@ class AdSkipper(
         if (_active.value?.segment?.id == segment.id) _active.value = null
         if (_lastSkip.value?.segment?.id == segment.id) _lastSkip.value = null
         scope.launch { rejectSegment(segment.id) }
+    }
+
+    /**
+     * True when playback reached [seg] by playing rather than by a seek into its middle: it is
+     * just starting, playback has run on from before its start (its segment can arrive late,
+     * e.g. chapters fetched once the episode plays), or it opens the episode and playback
+     * started inside it (the intro skip, or a resume, landing in a pre-roll).
+     */
+    private fun playedInto(seg: EpisodeSegmentEntity, positionMs: Long): Boolean {
+        if (positionMs - seg.startMs < ENTER_WINDOW_MS) return true
+        val from = playedFrom ?: return false
+        if (from <= seg.startMs + ENTER_WINDOW_MS) return true
+        return playedFromStart && seg.startMs <= ENTER_WINDOW_MS
     }
 
     private fun segmentsAt(positionMs: Long): List<EpisodeSegmentEntity> =

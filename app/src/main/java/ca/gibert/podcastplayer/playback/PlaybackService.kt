@@ -345,6 +345,8 @@ class PlaybackService : MediaSessionService() {
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val id = mediaItem?.mediaId?.toLongOrNull()
+            // A swap between stream and download is the same playback carrying on.
+            if (!handingOff) container.adSkipper.load(id)
             currentEpisodeId.value = id
             endedHandledFor = null
             heldAtEnd = null
@@ -383,6 +385,14 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) handingOff = false
             if (playbackState == Player.STATE_ENDED) handleEnded()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) container.adSkipper.onSeek(newPosition.positionMs)
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -502,7 +512,11 @@ class PlaybackService : MediaSessionService() {
                 next != null && loadAndPlay(next, keepPlaying) -> Unit
                 hold -> {
                     exo.pause()
-                    if (byUser) exo.seekTo(0)
+                    if (byUser) {
+                        exo.seekTo(0)
+                        // Back to the start to be played again: skip its ads again.
+                        container.adSkipper.load(id)
+                    }
                     heldAtEnd = id
                 }
                 else -> clearPlayer()
