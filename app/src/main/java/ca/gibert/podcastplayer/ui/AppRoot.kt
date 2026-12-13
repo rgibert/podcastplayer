@@ -130,7 +130,7 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
     LaunchedEffect(container) {
         // collectLatest: a newer skip replaces the previous snackbar.
         container.adSkipper.skips.collectLatest { skipped ->
-            val seconds = skipped.segment.let { (it.endMs - it.startMs) / 1000 }
+            val seconds = skipped.lengthMs / 1000
             val result = snackbar.showSnackbar(
                 "Skipped ${Durations.format(seconds)} ad",
                 actionLabel = "Undo",

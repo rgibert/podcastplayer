@@ -305,8 +305,10 @@ class AdSkipRepository(
         mine += fromCatalog
 
         // 2. Audio shared with this podcast's other recent episodes; marked on both sides.
-        val pairwise = mutableListOf<Span>()
-        val theirRepeats = mutableMapOf<Long, List<Span>>()
+        // Repeats down to [shortFrames] are found too, but only count when they sit in an ad
+        // break (next to an ad), so a 15 s spot between two longer ones isn't left playing.
+        val shortFrames = minOf(minFrames, NEIGHBOUR_MIN_FRAMES)
+        val shared = mutableListOf<SharedAudio>()
         val others = dao.recentFingerprinted(podcastId, Fingerprinter.VERSION, episodeId, COMPARE_WITH)
         trace.child("ad_check.match_repeats") {
             for (otherId in others) {
@@ -316,21 +318,26 @@ class AdSkipRepository(
                 val maxFrames = minOf(MAX_FRAMES, minOf(hashes.size, otherHashes.size) / 2)
                 if (maxFrames < minFrames) continue
                 val matches = withContext(Dispatchers.Default) {
-                    RepeatMatcher.find(hashes, otherHashes, minFrames, maxFrames)
+                    RepeatMatcher.find(hashes, otherHashes, shortFrames, maxFrames)
                 }
                 if (matches.isEmpty()) continue
                 val otherSegments = dao.segmentsFrom(otherId, SegmentSource.REPEAT).map { it.toSpan() }
-                val theirs = mutableListOf<Span>()
                 for (m in matches) {
                     val there = Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd))
                     // Audio the user already rejected in the other episode stays rejected here.
                     val rejected = SegmentMath.coversRejected(otherSegments, there)
-                    pairwise += Span(Fingerprinter.timeMs(m.aStart), Fingerprinter.timeMs(m.aEnd), rejected)
-                    theirs += there.copy(rejected = rejected)
+                    val here = Span(Fingerprinter.timeMs(m.aStart), Fingerprinter.timeMs(m.aEnd), rejected)
+                    shared += SharedAudio(otherId, here, there.copy(rejected = rejected), short = m.length < minFrames)
                 }
-                theirRepeats[otherId] = theirs
             }
         }
+        // Ads already known in this episode (earlier checks, chapters) anchor short repeats too.
+        val anchors = fromCatalog + shared.filter { !it.short }.map { it.here } +
+            dao.segments(episodeId).filter { !it.rejected }.map { it.toSpan() }
+        val shortKept = SegmentMath.nextToAds(shared.filter { it.short && !it.here.rejected }.map { it.here }, anchors).toSet()
+        val counted = shared.filter { !it.short || it.here in shortKept }
+        val pairwise = counted.map { it.here }
+        val theirRepeats = counted.groupBy({ it.otherId }, { it.there })
         mine += pairwise
         storeAllRepeats(theirRepeats + (episodeId to mine))
 
@@ -451,6 +458,9 @@ class AdSkipRepository(
         )
         return NewAd(id, slice, rejected)
     }
+
+    /** Audio this episode shares with [otherId]: [here] in this one, [there] in that one. */
+    private class SharedAudio(val otherId: Long, val here: Span, val there: Span, val short: Boolean)
 
     /** A catalog entry just added, with its hashes decoded. */
     private class NewAd(val id: Long, val hashes: IntArray, val rejected: Boolean)
@@ -659,6 +669,13 @@ class AdSkipRepository(
          * the shared catalog is unchanged for every other one.
          */
         fun catalogMinFrames(minFrames: Int): Int = minOf(CATALOG_MIN_FRAMES, minFrames)
+
+        /**
+         * Repeats shorter than a podcast's shortest ad, down to this, still count when they are
+         * right next to an ad: short spots in a break of several ads.
+         */
+        const val NEIGHBOUR_MIN_MS = 10_000
+        val NEIGHBOUR_MIN_FRAMES = NEIGHBOUR_MIN_MS / Fingerprinter.HOP_MS
 
         /** How many of the podcast's other episodes a new one is compared with. */
         const val COMPARE_WITH = 12

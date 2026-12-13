@@ -32,16 +32,16 @@ There is no SponsorBlock-style shared database for RSS podcasts: SponsorBlock co
 
 ### 2.3 Repeated audio
 - **AD-7** After a download completes (podcast not Off), `AdAnalysisWorker` decodes it with `MediaExtractor`/`MediaCodec`, downmixes to mono 8 kHz and fingerprints it: one 32-bit hash per 64 ms from 33 log-spaced bands between 300 and 2000 Hz (Haitsma–Kalker style). Quiet frames hash to 0 and never match. One analysis at a time; battery-not-low.
-- **AD-8** The fingerprint is compared with the podcast's 12 most recent other fingerprints. Offsets are found by voting on matching 16-bit hash halves, then verified frame by frame: audio matches where a 2 s window differs in ≤ 30 % of bits. Shared stretches of 20 s to 10 min (and at most half the shorter episode) become segments on **both** episodes.
+- **AD-8** The fingerprint is compared with the podcast's 12 most recent other fingerprints. Offsets are found by voting on matching 16-bit hash halves, then verified frame by frame: audio matches where a 2 s window differs in ≤ 30 % of bits. Shared stretches of 20 s to 10 min (and at most half the shorter episode) become segments on **both** episodes. Shorter shared stretches, down to 10 s, count too when they are within 2 s of an ad (found now, by the catalog, by a chapter or by an earlier check), or of another such stretch, so short spots in a break of several ads are caught; on their own they are jingles and are ignored.
 - **AD-9** Fingerprints (~225 KB per hour) are kept for every downloaded episode, plus the newest 15 per podcast after their downloads are deleted.
 - **AD-9a** Ad catalog: every ad found (repeats and ad chapters of fingerprinted episodes, at least 15 s) not already known is stored as the fingerprint of just its audio (~4 KB per minute). Each checked episode, from any podcast, is first searched for every catalog entry (one index per episode, reused for all entries); a match of at least 15 s marks that stretch. Entries record when they were last heard; ones not heard for 90 days are dropped, and at most 2000 are kept.
 - **AD-9b** "Not an ad" marks catalog entries for the same audio rejected (or adds the stretch as a rejected entry), so it is never skipped in any podcast; Restore clears that. Profile › Ad detection shows the catalog's size and can clear it.
 - **AD-9c** When a check adds new ads to the catalog, or "Not an ad" marks catalog audio, every other downloaded, unplayed, fingerprinted episode (any podcast) is searched for just those entries, from its stored fingerprint, so earlier checks never need re-running.
 
 ### 2.4 Playback
-- **AD-10** While playing, the position is checked every 250 ms. In automatic mode an ad is skipped when playback enters its first 3 s, once per load; a snackbar and the player show "Skipped m:ss ad · Undo". Undo goes back to the ad's start and plays it.
+- **AD-10** While playing, the position is checked every 250 ms. In automatic mode an ad is skipped when playback enters its first 3 s, once per load; a snackbar and the player show "Skipped m:ss ad · Undo". Ads that overlap it or start within 3 s of its end (and those after them, from any source) are one break, skipped in the same jump, and the time shown is the whole break's. Undo goes back to the break's start and plays all of it.
 - **AD-11** In button mode (and inside an ad that wasn't auto-skipped, e.g. after scrubbing into it) the player and mini player show "Skip ad".
-- **AD-12** Skip forward (button, notification, headset, Bluetooth next) inside an ad jumps to the ad's end.
+- **AD-12** Skip forward (button, notification, headset, Bluetooth next) and "Skip ad" inside an ad jump to the end of its break.
 - **AD-13** "Not an ad" marks the segment rejected: it is never skipped again, and the same audio found later in other episodes is created rejected. Rejected and accepted segments are never merged.
 
 ### 2.5 Seeing what was found
