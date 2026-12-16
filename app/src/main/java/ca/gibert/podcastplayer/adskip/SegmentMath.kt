@@ -103,6 +103,18 @@ object SegmentMath {
         return candidates.filter { it in kept }
     }
 
+    /**
+     * Splits a catalog entry [length] long (in hashes) by the parts of it [cover] covers: the
+     * covered parts and the rest, each without pieces shorter than [minLength]. With nothing left
+     * over, the whole entry is covered.
+     */
+    fun splitByCover(length: Long, cover: List<Span>, minLength: Long): Pair<List<Span>, List<Span>> {
+        val inside = union(cover.map { Span(it.startMs.coerceIn(0, length), it.endMs.coerceIn(0, length)) }, gapMs = 0)
+        val outside = subtract(Span(0, length), inside).filter { it.lengthMs >= minLength }
+        if (outside.isEmpty()) return listOf(Span(0, length)) to emptyList()
+        return inside.filter { it.lengthMs >= minLength } to outside
+    }
+
     /** Whether [range] (e.g. matched audio in another episode) mostly covers a rejected span. */
     fun coversRejected(spans: List<Span>, range: Span): Boolean =
         spans.any { it.rejected && overlapMs(it, range) * 2 >= minOf(it.lengthMs, range.lengthMs) }

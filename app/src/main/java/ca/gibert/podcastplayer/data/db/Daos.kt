@@ -450,6 +450,34 @@ interface AdSkipDao {
     @Query("SELECT * FROM ad_catalog WHERE version = :version")
     suspend fun catalog(version: Int): List<AdCatalogEntity>
 
+    /** The catalog without its fingerprints, for the Known ads screen, most recently heard first. */
+    @Query(
+        """
+        SELECT c.id, c.rejected, c.lengthMs, p.title AS podcastTitle, c.firstSeenAt, c.lastSeenAt, c.matchCount
+        FROM ad_catalog c LEFT JOIN podcasts p ON p.id = c.sourcePodcastId
+        WHERE c.version = :version ORDER BY c.lastSeenAt DESC
+        """,
+    )
+    fun observeCatalogEntries(version: Int): Flow<List<CatalogEntryRow>>
+
+    @Query("DELETE FROM ad_catalog WHERE id IN (:ids)")
+    suspend fun deleteCatalogEntries(ids: List<Long>)
+
+    /** Every episode with a stored fingerprint, downloaded or not. */
+    @Query("SELECT episodeId FROM episode_fingerprints WHERE version = :version")
+    suspend fun fingerprintedEpisodes(version: Int): List<Long>
+
+    @Query(
+        """
+        SELECT e.id AS episodeId, e.title AS episodeTitle, p.title AS podcastTitle
+        FROM episodes e INNER JOIN podcasts p ON p.id = e.podcastId WHERE e.id IN (:ids)
+        """,
+    )
+    suspend fun episodeTitles(ids: List<Long>): List<EpisodeTitleRow>
+
+    @Query("DELETE FROM episode_segments WHERE id = :id")
+    suspend fun deleteSegment(id: Long)
+
     @Insert
     suspend fun insertCatalog(entry: AdCatalogEntity): Long
 
@@ -597,6 +625,20 @@ interface AdSkipDao {
 }
 
 /** A downloaded episode's ad-check state, for the Ad detection screen. */
+/** A catalog entry, as the Known ads screen lists it. */
+data class CatalogEntryRow(
+    val id: Long,
+    val rejected: Boolean,
+    val lengthMs: Long,
+    /** The podcast it was first found in, while that podcast is still subscribed. */
+    val podcastTitle: String?,
+    val firstSeenAt: Long,
+    val lastSeenAt: Long,
+    val matchCount: Int,
+)
+
+data class EpisodeTitleRow(val episodeId: Long, val episodeTitle: String, val podcastTitle: String)
+
 data class DownloadedAdStatus(
     val episodeId: Long,
     val episodeTitle: String,

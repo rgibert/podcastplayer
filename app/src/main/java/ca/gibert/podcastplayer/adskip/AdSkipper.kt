@@ -53,6 +53,12 @@ class AdSkipper(
     /** True while [playedFrom] is where the episode started (no seek since). */
     private var playedFromStart = false
 
+    /**
+     * Where the last seek started from, when it was a short jump forward (a skip-forward tap):
+     * an ad it lands in the middle of was skipped into, not chosen, so it is still skipped.
+     */
+    private var jumpedFrom: Long? = null
+
     /** Ads already logged as played without an automatic skip, to log each once. */
     private val loggedNotSkipped = mutableSetOf<Long>()
 
@@ -99,6 +105,7 @@ class AdSkipper(
         _active.value = null
         playedFrom = null
         playedFromStart = false
+        jumpedFrom = null
     }
 
     /** The loaded episode, its segments and its podcast's mode. */
@@ -114,10 +121,11 @@ class AdSkipper(
         }
     }
 
-    /** A seek (by the user or by a skip) landed at [positionMs]. */
-    fun onSeek(positionMs: Long) {
+    /** A seek (by the user or by a skip) from [fromMs] landed at [positionMs]. */
+    fun onSeek(positionMs: Long, fromMs: Long? = null) {
         playedFrom = positionMs
         playedFromStart = false
+        jumpedFrom = fromMs?.takeIf { positionMs > it && positionMs - it <= FORWARD_JUMP_MS }
     }
 
     /** Called often while playing. Returns true when it jumped over an ad. */
@@ -163,7 +171,8 @@ class AdSkipper(
             val why = if (seg.id in skippedOnce) "already skipped or undone" else "entered by a seek"
             log(
                 "Ad not skipped ($why): ${seg.source} ${seg.startMs}-${seg.endMs} ms at $positionMs ms, " +
-                    "playing from ${playedFrom} ms" + if (playedFromStart) " (episode start)" else "",
+                    "playing from ${playedFrom} ms" + (jumpedFrom?.let { ", jumped from $it ms" } ?: "") +
+                    if (playedFromStart) " (episode start)" else "",
             )
         }
         val a = Active(id, seg)
@@ -203,12 +212,15 @@ class AdSkipper(
      * True when playback reached [seg] by playing rather than by a seek into its middle: it is
      * just starting, playback has run on from before its start (its segment can arrive late,
      * e.g. chapters fetched once the episode plays), or it opens the episode and playback
-     * started inside it (the intro skip, or a resume, landing in a pre-roll).
+     * started inside it (the intro skip, or a resume, landing in a pre-roll), or a skip-forward
+     * tap from before it landed in its middle (e.g. skipping through an ad that wasn't detected
+     * into the next one).
      */
     private fun playedInto(seg: EpisodeSegmentEntity, positionMs: Long): Boolean {
         if (positionMs - seg.startMs < ENTER_WINDOW_MS) return true
         val from = playedFrom ?: return false
         if (from <= seg.startMs + ENTER_WINDOW_MS) return true
+        jumpedFrom?.let { if (it < seg.startMs) return true }
         return playedFromStart && seg.startMs <= ENTER_WINDOW_MS
     }
 
@@ -247,5 +259,11 @@ class AdSkipper(
 
         /** Ads this close together are one break, skipped in one jump. */
         const val CHAIN_GAP_MS = 3_000L
+
+        /**
+         * A forward seek at most this long is a skip-forward tap (the longest setting is 90 s),
+         * not a scrub to a chosen spot.
+         */
+        const val FORWARD_JUMP_MS = 90_000L
     }
 }
