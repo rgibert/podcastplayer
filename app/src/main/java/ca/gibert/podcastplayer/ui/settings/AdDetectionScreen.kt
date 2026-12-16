@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 
 /** Profile › Ad detection: every queued, running, failed and recent ad check. */
 @Composable
-fun AdDetectionScreen(onBack: () -> Unit, onOpenEpisode: (Long) -> Unit) {
+fun AdDetectionScreen(onBack: () -> Unit, onOpenEpisode: (Long) -> Unit, onOpenCatalog: () -> Unit) {
     val c = LocalContainer.current
     val scope = rememberCoroutineScope()
     val allJobs by remember { c.adSkipRepository.analyses() }.collectAsStateWithLifecycle(emptyList())
@@ -97,7 +97,10 @@ fun AdDetectionScreen(onBack: () -> Unit, onOpenEpisode: (Long) -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (catalog.first + catalog.second > 0) {
-                        TextButton(onClick = { confirmClear = true }) { Text("Clear catalog") }
+                        Row {
+                            TextButton(onClick = onOpenCatalog) { Text("Known ads") }
+                            TextButton(onClick = { confirmClear = true }) { Text("Clear catalog") }
+                        }
                     }
                 }
             }

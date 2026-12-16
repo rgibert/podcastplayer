@@ -72,6 +72,7 @@ import ca.gibert.podcastplayer.ui.podcasts.FolderScreen
 import ca.gibert.podcastplayer.ui.podcasts.PodcastsScreen
 import ca.gibert.podcastplayer.ui.settings.AdDetectionScreen
 import ca.gibert.podcastplayer.ui.settings.BackupSyncScreen
+import ca.gibert.podcastplayer.ui.settings.KnownAdsScreen
 import ca.gibert.podcastplayer.ui.settings.SettingsScreen
 import io.sentry.compose.withSentryObservableEffect
 import kotlinx.coroutines.flow.collectLatest
@@ -91,6 +92,7 @@ private object Routes {
     const val DOWNLOADS = "downloads"
     const val BACKUP_SYNC = "backupsync"
     const val AD_DETECTION = "addetection"
+    const val KNOWN_ADS = "knownads"
     const val FOLDER = "folder/{id}"
     const val FOLDER_EDIT = "folderedit?id={id}&podcast={podcast}"
 
@@ -304,7 +306,11 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                         AdDetectionScreen(
                             onBack = { nav.popBackStack() },
                             onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                            onOpenCatalog = { nav.navigate(Routes.KNOWN_ADS) },
                         )
+                    }
+                    composable(Routes.KNOWN_ADS) {
+                        KnownAdsScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
                     }
                     composable(Routes.DOWNLOADS) {
                         DownloadsScreen(onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })

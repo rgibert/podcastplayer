@@ -8,20 +8,27 @@ import ca.gibert.podcastplayer.data.db.AdCheckEntity
 import ca.gibert.podcastplayer.data.db.AdCheckState
 import ca.gibert.podcastplayer.data.db.AdSkipMode
 import ca.gibert.podcastplayer.data.db.AppDatabase
+import ca.gibert.podcastplayer.data.db.CatalogEntryRow
 import ca.gibert.podcastplayer.data.db.DownloadedAdStatus
 import ca.gibert.podcastplayer.data.db.EpisodeFingerprintEntity
 import ca.gibert.podcastplayer.data.db.EpisodeSegmentEntity
 import ca.gibert.podcastplayer.data.db.SegmentSource
 import ca.gibert.podcastplayer.data.db.resolve
 import ca.gibert.podcastplayer.data.settings.SettingsStore
+import ca.gibert.podcastplayer.monitoring.ErrorReports
 import io.sentry.ISpan
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -34,6 +41,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 
 /**
  * Finds and stores the ad segments of episodes:
@@ -611,6 +619,171 @@ class AdSkipRepository(
 
     suspend fun clearCatalog() = dao.clearCatalog()
 
+    // ---- Known ads screen ----
+
+    /** Where a catalog entry's audio is in an episode with a stored fingerprint. */
+    data class CatalogUse(
+        val episodeId: Long,
+        val episodeTitle: String,
+        val podcastTitle: String,
+        val startMs: Long,
+        val endMs: Long,
+    )
+
+    /**
+     * A search of every stored fingerprint for every catalog entry. [uses] has the entries found
+     * somewhere; [searched] are all the entries that were looked for, so an entry in [searched]
+     * but not in [uses] is in no stored episode.
+     */
+    data class CatalogScan(
+        val progress: Float,
+        val done: Boolean,
+        val episodes: Int = 0,
+        val searched: Set<Long> = emptySet(),
+        val uses: Map<Long, List<CatalogUse>> = emptyMap(),
+        val error: String? = null,
+    )
+
+    private val _catalogScan = MutableStateFlow<CatalogScan?>(null)
+
+    /** The latest [scanCatalog], kept while the app runs so it survives leaving the screen. */
+    val catalogScan: StateFlow<CatalogScan?> = _catalogScan.asStateFlow()
+    private var scanJob: Job? = null
+
+    fun catalogEntries(): Flow<List<CatalogEntryRow>> = dao.observeCatalogEntries(Fingerprinter.VERSION)
+
+    /**
+     * Looks for every catalog entry in every episode with a stored fingerprint, including episodes
+     * whose download is gone. Stored fingerprints only, no decoding.
+     */
+    fun scanCatalog() {
+        scanJob?.cancel()
+        _catalogScan.value = CatalogScan(progress = 0f, done = false)
+        scanJob = scope.launch {
+            val tx = Sentry.startTransaction("ad_catalog.scan", "ad_catalog.scan")
+            try {
+                _catalogScan.value = findCatalogUses { p -> _catalogScan.value = _catalogScan.value?.copy(progress = p) }
+                Sentry.addBreadcrumb(
+                    "Catalog scan: ${_catalogScan.value?.searched?.size} entries in ${_catalogScan.value?.episodes} episodes, " +
+                        "${_catalogScan.value?.uses?.size} found",
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "ad_catalog")
+                _catalogScan.value = CatalogScan(progress = 0f, done = true, error = e.message ?: e.javaClass.simpleName)
+            } finally {
+                tx.finish()
+            }
+        }
+    }
+
+    fun cancelCatalogScan() {
+        scanJob?.cancel()
+        _catalogScan.value = null
+    }
+
+    private suspend fun findCatalogUses(onProgress: (Float) -> Unit): CatalogScan {
+        val catalog = dao.catalog(Fingerprinter.VERSION).map { it.id to Fingerprinter.fromBytes(it.hashes) }
+        val episodes = dao.fingerprintedEpisodes(Fingerprinter.VERSION)
+        val found = mutableMapOf<Long, MutableList<Triple<Long, Long, Long>>>()
+        val minFrames = mutableMapOf<Long, Int>()
+        for ((k, episodeId) in episodes.withIndex()) {
+            coroutineContext.ensureActive()
+            val fingerprint = dao.fingerprint(episodeId) ?: continue
+            val min = minFrames.getOrPut(fingerprint.podcastId) { catalogMinFrames(minFramesFor(fingerprint.podcastId)) }
+            withContext(Dispatchers.Default) {
+                // The same search as a check's, so what is found here is what a check finds.
+                val index = RepeatMatcher.Index(Fingerprinter.fromBytes(fingerprint.hashes))
+                for ((id, ad) in catalog) {
+                    ensureActive()
+                    if (ad.size < min) continue
+                    for (m in RepeatMatcher.find(ad, index, min, ad.size)) {
+                        found.getOrPut(id) { mutableListOf() } +=
+                            Triple(episodeId, Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd))
+                    }
+                }
+            }
+            onProgress((k + 1f) / episodes.size)
+        }
+        val titles = found.values.flatten().map { it.first }.distinct()
+            .chunked(500).flatMap { dao.episodeTitles(it) }.associateBy { it.episodeId }
+        val uses = found.mapValues { (_, hits) ->
+            hits.map { (episodeId, start, end) ->
+                val t = titles[episodeId]
+                CatalogUse(episodeId, t?.episodeTitle ?: "Episode $episodeId", t?.podcastTitle ?: "", start, end)
+            }
+        }
+        return CatalogScan(1f, done = true, episodes = episodes.size, searched = catalog.map { it.first }.toSet(), uses = uses)
+    }
+
+    /**
+     * Makes a catalog entry an ad or not one, and the episodes where it was found ([uses]) follow:
+     * the segments there skip, or stop skipping, that audio.
+     */
+    suspend fun setCatalogEntryRejected(id: Long, rejected: Boolean, uses: List<CatalogUse>) {
+        Sentry.addBreadcrumb("Catalog entry $id set to ${if (rejected) "not an ad" else "ad"} in ${uses.size} places", "ad_catalog")
+        db.withTransaction {
+            dao.setCatalogRejected(listOf(id), rejected)
+            applyToSegments(uses, rejected)
+        }
+    }
+
+    /**
+     * Forgets catalog entries. A "not an ad" entry was keeping its audio from being skipped, so
+     * the episodes where it was found ([uses]) skip that audio again; segments of a forgotten ad
+     * stay (each can be marked "Not an ad" in its episode).
+     */
+    suspend fun deleteCatalogEntries(entries: List<CatalogEntryRow>, uses: Map<Long, List<CatalogUse>>) {
+        if (entries.isEmpty()) return
+        Sentry.addBreadcrumb("Deleted ${entries.size} catalog entries", "ad_catalog")
+        db.withTransaction {
+            entries.map { it.id }.chunked(500).forEach { dao.deleteCatalogEntries(it) }
+            applyToSegments(entries.filter { it.rejected }.flatMap { uses[it.id].orEmpty() }, rejected = false)
+        }
+        _catalogScan.value = _catalogScan.value?.let { s ->
+            val ids = entries.map { it.id }.toSet()
+            s.copy(searched = s.searched - ids, uses = s.uses - ids)
+        }
+    }
+
+    /**
+     * Sets the audio at [uses] to [rejected] in its episodes. A segment that only partly covers a
+     * use is cut: the part inside the use changes, the rest keeps its state, so making the ad in
+     * the middle of a rejected stretch an ad again doesn't start skipping the intro next to it.
+     * An ad with no segment at all gets a new one.
+     */
+    private suspend fun applyToSegments(uses: List<CatalogUse>, rejected: Boolean) {
+        for ((episodeId, here) in uses.groupBy { it.episodeId }) {
+            for (u in here) {
+                val span = Span(u.startMs, u.endMs)
+                val hits = dao.segments(episodeId).filter { SegmentMath.overlapMs(it.toSpan(), span) > 0 }
+                val mostly = hits.filter { SegmentMath.overlapMs(it.toSpan(), span) * 2 >= minOf(span.lengthMs, it.endMs - it.startMs) }
+                for (s in mostly.filter { it.rejected != rejected }) {
+                    val inside = Span(maxOf(s.startMs, span.startMs), minOf(s.endMs, span.endMs))
+                    val outside = SegmentMath.subtract(s.toSpan(), listOf(span)).filter { it.lengthMs >= MIN_PIECE_MS }
+                    dao.deleteSegment(s.id)
+                    dao.insertSegments(
+                        outside.map { s.copy(id = 0, startMs = it.startMs, endMs = it.endMs) } +
+                            s.copy(id = 0, startMs = inside.startMs, endMs = inside.endMs, rejected = rejected),
+                    )
+                }
+                if (!rejected && mostly.isEmpty()) {
+                    dao.insertSegments(
+                        listOf(
+                            EpisodeSegmentEntity(
+                                episodeId = episodeId,
+                                startMs = span.startMs,
+                                endMs = span.endMs,
+                                source = SegmentSource.REPEAT,
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     /**
      * Stores repeats for many episodes in one transaction. Every write to the segments table makes
      * the open segment flows (player, playback service, episode screen) query again, so writing
@@ -692,6 +865,9 @@ class AdSkipRepository(
 
         /** Budget for known ads in the backup file (raw fingerprint bytes, before Base64). */
         const val BACKUP_CATALOG_BYTES = 2_000_000L
+
+        /** Bits of a cut segment shorter than this are dropped. */
+        private const val MIN_PIECE_MS = 1_000L
 
         /** Most downloads of one podcast queued at once. */
         const val MAX_QUEUE = 100
