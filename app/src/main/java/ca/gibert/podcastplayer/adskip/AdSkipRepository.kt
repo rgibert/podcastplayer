@@ -591,23 +591,65 @@ class AdSkipRepository(
         val minFrames = catalogMinFrames(minFramesFor(fingerprint.podcastId))
         if (to - from < minFrames) return
         val slice = hashes.copyOfRange(from, to)
-        val hits = withContext(Dispatchers.Default) {
+        // Where each entry's audio is in the segment, in the entry's own hashes.
+        val catalog = dao.catalog(Fingerprinter.VERSION)
+        val covers = withContext(Dispatchers.Default) {
             val index = RepeatMatcher.Index(slice)
-            dao.catalog(Fingerprinter.VERSION).mapNotNull { entry ->
+            catalog.mapNotNull { entry ->
                 val ad = Fingerprinter.fromBytes(entry.hashes)
-                val matched = RepeatMatcher.find(ad, index, minOf(minFrames, ad.size, slice.size), ad.size)
-                    .sumOf { it.length }
-                if (matched * 2 >= ad.size) NewAd(entry.id, ad, rejected) else null
+                val matches = RepeatMatcher.find(ad, index, minOf(minFrames, ad.size, slice.size), ad.size)
+                if (matches.isEmpty()) null else Triple(entry, ad, matches.map { Span(it.aStart.toLong(), it.aEnd.toLong()) })
             }
         }
-        if (hits.isNotEmpty()) {
-            dao.setCatalogRejected(hits.map { it.id }, rejected)
-            // Other downloads with the same audio stop skipping it too.
-            if (rejected) searchDownloadsFor(hits, exclude = segment.episodeId)
-        } else if (rejected) {
-            val added = addToCatalog(hashes, span, minFrames, rejected = true, podcastId = fingerprint.podcastId, now = clock())
-            if (added != null) searchDownloadsFor(listOf(added), exclude = segment.episodeId)
+        // Audio now in the new state, for other downloads to follow.
+        val changed = mutableListOf<NewAd>()
+        var known = false
+        db.withTransaction {
+            for ((entry, ad, cover) in covers) {
+                // Only the part of an entry inside the segment changes. An entry can be several
+                // back-to-back ads (or an intro and the ad after it): rejecting the intro must not
+                // reject the ad, nor restoring the ad start skipping the intro.
+                val (inside, outside) = SegmentMath.splitByCover(ad.size.toLong(), cover, minFrames.toLong())
+                if (inside.isNotEmpty()) known = true
+                if (entry.rejected == rejected || inside.isEmpty()) continue
+                if (outside.isEmpty()) {
+                    dao.setCatalogRejected(listOf(entry.id), rejected)
+                    changed += NewAd(entry.id, ad, rejected)
+                    continue
+                }
+                Sentry.addBreadcrumb(
+                    "Catalog entry ${entry.id} split: ${inside.size} piece(s) now rejected=$rejected, ${outside.size} kept",
+                    "ad_catalog",
+                )
+                dao.deleteCatalogEntries(listOf(entry.id))
+                for (piece in outside) insertCatalogPiece(entry, ad, piece, entry.rejected)
+                for (piece in inside) changed += insertCatalogPiece(entry, ad, piece, rejected)
+            }
         }
+        if (rejected && !known) {
+            addToCatalog(hashes, span, minFrames, rejected = true, podcastId = fingerprint.podcastId, now = clock())
+                ?.let(changed::add)
+        }
+        // Other downloads with the same audio stop skipping it too.
+        if (rejected && changed.isNotEmpty()) searchDownloadsFor(changed, exclude = segment.episodeId)
+    }
+
+    /** Stores the hashes [piece] (indexes into [ad]) of a split [entry] as an entry of its own. */
+    private suspend fun insertCatalogPiece(entry: AdCatalogEntity, ad: IntArray, piece: Span, rejected: Boolean): NewAd {
+        val slice = ad.copyOfRange(piece.startMs.toInt(), piece.endMs.toInt())
+        val id = dao.insertCatalog(
+            AdCatalogEntity(
+                version = entry.version,
+                hashes = Fingerprinter.toBytes(slice),
+                lengthMs = slice.size.toLong() * Fingerprinter.HOP_MS,
+                rejected = rejected,
+                sourcePodcastId = entry.sourcePodcastId,
+                firstSeenAt = entry.firstSeenAt,
+                lastSeenAt = entry.lastSeenAt,
+                matchCount = entry.matchCount,
+            ),
+        )
+        return NewAd(id, slice, rejected)
     }
 
     /** Known ads and known not-ads in the catalog. */
