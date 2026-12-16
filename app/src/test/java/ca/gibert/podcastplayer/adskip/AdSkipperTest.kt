@@ -182,6 +182,34 @@ class AdSkipperTest {
     }
 
     @Test
+    fun `a skip-forward tap that lands in the middle of an ad still skips it`() {
+        // A pre-roll, an ad that wasn't detected, then one that was: the listener taps skip
+        // forward through the undetected one and lands 6 s into the next.
+        val preRoll = ad.copy(id = 7, startMs = 1_000, endMs = 82_000)
+        val next = ad.copy(id = 8, startMs = 110_000, endMs = 155_000)
+        skipper.bind(1, listOf(preRoll, next), AdSkipMode.AUTO)
+        assertTrue(skipper.onPosition(1_200))
+        skipper.onSeek(82_000, fromMs = 1_200)
+        assertFalse(skipper.onPosition(86_000))
+        skipper.onSeek(116_000, fromMs = 86_000)
+        assertTrue(skipper.onPosition(116_000))
+        assertEquals(listOf(82_000L, 155_000L), seeks)
+    }
+
+    @Test
+    fun `scrubbing far forward into an ad, or back into one, still only shows the button`() {
+        val later = ad.copy(startMs = 600_000, endMs = 660_000)
+        skipper.bind(1, listOf(later), AdSkipMode.AUTO)
+        skipper.onPosition(10_000)
+        skipper.onSeek(620_000, fromMs = 10_000) // a scrub, not a skip-forward tap
+        assertFalse(skipper.onPosition(620_000))
+        skipper.onSeek(630_000, fromMs = 700_000) // back from after it
+        assertFalse(skipper.onPosition(630_000))
+        assertEquals(later, skipper.active.value?.segment)
+        assertTrue(seeks.isEmpty())
+    }
+
+    @Test
     fun `an unresolved Default is treated as off`() {
         skipper.bind(1, listOf(ad), AdSkipMode.DEFAULT)
         assertFalse(skipper.onPosition(60_100))

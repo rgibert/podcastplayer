@@ -392,7 +392,9 @@ class PlaybackService : MediaSessionService() {
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) container.adSkipper.onSeek(newPosition.positionMs)
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                container.adSkipper.onSeek(newPosition.positionMs, fromMs = oldPosition.positionMs)
+            }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
