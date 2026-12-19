@@ -1,0 +1,5 @@
+[toolchain]
+# ESP-IDF's std target for the ESP32-C3 (riscv32imc-esp-espidf) is tier 3,
+# so std is built from source (build-std), which needs nightly.
+channel = "nightly-2026-09-15"
+components = ["rust-src"]

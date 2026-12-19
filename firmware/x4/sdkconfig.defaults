@@ -1,0 +1,29 @@
+# Xteink X4: ESP32-C3, 16 MB flash, no PSRAM.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+# The app (~1.9 MB) doesn't fit ESP-IDF's built-in 1.5 MB layouts. ESP-IDF reads
+# this path relative to its CMake project, which esp-idf-sys puts in
+# target/<target>/<profile>/build/esp-idf-sys/<hash>/out: seven levels below
+# this crate with the pinned toolchain's Cargo.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../../../../../../partitions.csv"
+
+# The main task parses feeds and runs TLS: give it room.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
+
+# HTTPS: verify servers against the bundled CA certificates.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+# Smaller TLS buffers that grow on demand, to fit in the C3's RAM.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
+
+# FAT on the SD card, with long file names (the user's files) in UTF-8.
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255
+CONFIG_FATFS_API_ENCODING_UTF_8=y
+
+# Logs over the USB serial port.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y

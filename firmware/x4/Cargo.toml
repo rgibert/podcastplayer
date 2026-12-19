@@ -1,0 +1,31 @@
+[package]
+name = "podcastplayer-x4"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Podcast companion firmware for the Xteink X4 E Ink reader."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "podcastplayer-x4"
+harness = false # no test harness on the device; logic is tested in podcast-core
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = "fat"
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[dependencies]
+podcast-core = { path = "../podcast-core" }
+log = "0.4"
+anyhow = "1"
+esp-idf-svc = "0.54"
+embedded-graphics = "0.8"
+
+[build-dependencies]
+embuild = "0.33"

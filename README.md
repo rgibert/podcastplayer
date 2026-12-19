@@ -76,6 +76,16 @@ Repository secrets:
 - `PODCAST_INDEX_KEY`, `PODCAST_INDEX_SECRET`, `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`
 - `PODCAST_KEYSTORE_BASE64`, `PODCAST_KEYSTORE_PASSWORD`, `PODCAST_KEY_ALIAS`, `PODCAST_KEY_PASSWORD` (release signing; without them the release APK is unsigned)
 
+## Xteink X4 firmware
+
+[`firmware/`](firmware/README.md) has Rust firmware for the Xteink X4 E Ink reader (ESP32-C3), which has no audio output. It's a companion to the app:
+
+- It downloads your subscriptions' latest episodes and show notes over Wi-Fi.
+- It caches them on the SD card, so you can browse them on E Ink.
+- It reads `subscriptions.opml` from the card, exported with Profile → Export OPML.
+
+`.github/workflows/firmware.yml` tests and builds it, and attaches the flash images to `v*` releases.
+
 ## Architecture
 
 - `data/db`: Room entities and DAOs (podcasts, podcast settings, episodes, downloads, queue)

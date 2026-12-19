@@ -1,0 +1,146 @@
+name: Xteink X4 firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: firmware/podcast-core
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  build:
+    name: Firmware image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: firmware/x4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Cache ESP-IDF, Rust tools and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/ldproxy
+            ~/.cargo/bin/espflash
+            firmware/x4/.embuild
+            firmware/x4/target
+          key: x4-${{ hashFiles('firmware/x4/rust-toolchain.toml', 'firmware/x4/.cargo/config.toml', 'firmware/x4/sdkconfig.defaults', 'firmware/x4/Cargo.lock') }}
+          restore-keys: x4-
+
+      - name: Install build tools
+        working-directory: .
+        run: |
+          # espflash links against libudev for serial port access.
+          sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
+          command -v ldproxy || cargo install ldproxy --locked
+          command -v espflash || cargo install espflash --locked
+
+      - name: Install the pinned Rust toolchain
+        # Reads firmware/x4/rust-toolchain.toml.
+        run: rustup toolchain install
+
+      - name: Derive version
+        working-directory: .
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        env:
+          # A separate X4 project if set, else the app's project (the release name tells them apart).
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN_X4 || secrets.SENTRY_DSN }}
+        run: cargo build --release --locked
+
+      - name: Make flash images
+        run: |
+          elf=target/riscv32imc-esp-espidf/release/podcastplayer-x4
+          # The bootloader ESP-IDF built alongside the app, rather than espflash's own.
+          bootloader="$(find target/riscv32imc-esp-espidf/release/build \
+            -path '*esp-idf-sys*/out/build/bootloader/bootloader.bin' | head -n 1)"
+          test -n "$bootloader"
+          # Full image (bootloader + partition table + app), flashed at 0x0.
+          espflash save-image --chip esp32c3 --flash-size 16mb --merge --skip-padding \
+            --bootloader "$bootloader" --partition-table partitions.csv "$elf" podcastplayer-x4-full.bin
+          # App only, for updating a device that already runs this firmware.
+          espflash save-image --chip esp32c3 --flash-size 16mb \
+            --partition-table partitions.csv "$elf" podcastplayer-x4-app.bin
+          ls -l *.bin
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: podcastplayer-x4-firmware
+          path: firmware/x4/*.bin
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Attach to GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [core, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: podcastplayer-x4-firmware
+          path: fw
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cp fw/podcastplayer-x4-full.bin "podcastplayer-${version}-x4-full.bin"
+          cp fw/podcastplayer-x4-app.bin "podcastplayer-${version}-x4-app.bin"
+          files=("podcastplayer-${version}-x4-full.bin" "podcastplayer-${version}-x4-app.bin")
+
+          # The Android workflow may be creating the same release at the same
+          # time, so retry if creating or uploading races with it.
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber && exit 0
+            else
+              gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+                --title "Podcast Player $GITHUB_REF_NAME" --generate-notes --verify-tag && exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          exit 1

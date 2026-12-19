@@ -1,0 +1,13 @@
+[package]
+name = "podcast-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Hardware-independent logic for the Xteink X4 podcast firmware: feeds, OPML, text layout, buttons and Sentry payloads."
+license = "MIT"
+publish = false
+
+[dependencies]
+quick-xml = "0.37"
+deunicode = "1.6"
+serde_json = "1"
