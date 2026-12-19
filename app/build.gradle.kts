@@ -98,6 +98,26 @@ android {
         buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeApiKey\"")
     }
 
+    // "standard" is the phone/tablet app. "eink" is the same app tuned for E Ink
+    // Android readers such as the Xteink S4: a black-and-white theme, no
+    // artwork tints, ripples or transition animations, which leave ghosting and
+    // force slow refreshes on E Ink panels. It has its own application ID so it
+    // can be installed next to the standard build.
+    flavorDimensions += "device"
+    productFlavors {
+        create("standard") {
+            dimension = "device"
+            isDefault = true
+            buildConfigField("boolean", "EINK", "false")
+        }
+        create("eink") {
+            dimension = "device"
+            applicationIdSuffix = ".eink"
+            versionNameSuffix = "-eink"
+            buildConfigField("boolean", "EINK", "true")
+        }
+    }
+
     signingConfigs {
         // Release signing is optional. CI supplies these environment variables
         // from repository secrets; without them the release APK is unsigned.

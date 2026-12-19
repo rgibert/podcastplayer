@@ -8,6 +8,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
@@ -74,6 +76,7 @@ import ca.gibert.podcastplayer.ui.settings.AdDetectionScreen
 import ca.gibert.podcastplayer.ui.settings.BackupSyncScreen
 import ca.gibert.podcastplayer.ui.settings.KnownAdsScreen
 import ca.gibert.podcastplayer.ui.settings.SettingsScreen
+import ca.gibert.podcastplayer.ui.theme.EInk
 import io.sentry.compose.withSentryObservableEffect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
@@ -321,8 +324,9 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                 // stays usable: its Up Next tab stands in for a queue inside the player.
                 AnimatedVisibility(
                     visible = playerExpanded,
-                    enter = slideInVertically { it },
-                    exit = slideOutVertically { it },
+                    // E Ink can't draw a slide smoothly; the player just appears there.
+                    enter = if (EInk.enabled) EnterTransition.None else slideInVertically { it },
+                    exit = if (EInk.enabled) ExitTransition.None else slideOutVertically { it },
                 ) {
                     FullPlayer(
                         onCollapse = { playerExpanded = false },

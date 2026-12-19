@@ -34,14 +34,14 @@ jobs:
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testStandardDebugUnitTest --stacktrace
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-results
-          path: app/build/test-results/testDebugUnitTest
+          path: app/build/test-results/testStandardDebugUnitTest
           if-no-files-found: ignore
           retention-days: 14
 
@@ -62,14 +62,14 @@ jobs:
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: ./gradlew :app:lintDebug --stacktrace
+        run: ./gradlew :app:lintStandardDebug :app:lintEinkDebug --stacktrace
 
       - name: Upload lint report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lint-report
-          path: app/build/reports/lint-results-debug.html
+          path: app/build/reports/lint-results-*Debug.html
           if-no-files-found: ignore
           retention-days: 14
 
@@ -107,6 +107,8 @@ jobs:
           PODCAST_INDEX_SECRET: ${{ secrets.PODCAST_INDEX_SECRET }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        # Builds both flavors: "standard" for phones and tablets, "eink" for
+        # E Ink Android readers such as the Xteink S4.
         run: ./gradlew :app:assembleDebug --stacktrace
 
       - name: Upload debug APK
@@ -114,7 +116,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: podcast-player-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload E Ink debug APK
+        id: eink-debug-apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: podcast-player-eink-debug
+          path: app/build/outputs/apk/eink/debug/app-eink-debug.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -125,6 +136,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ARTIFACT_URL: ${{ steps.debug-apk.outputs.artifact-url }}
+          EINK_ARTIFACT_URL: ${{ steps.eink-debug-apk.outputs.artifact-url }}
         run: |
           set -euo pipefail
 
@@ -133,8 +145,8 @@ jobs:
 
           # Keep one comment per PR and update it when a new build is uploaded.
           marker="<!-- podcastplayer-pr-apk -->"
-          body="$(printf '%s\nTest APK for %s: [download the artifact](%s) ([workflow run](%s))' \
-            "$marker" "$sha" "$ARTIFACT_URL" "$run_url")"
+          body="$(printf '%s\nTest APKs for %s: [standard](%s), [E Ink](%s) ([workflow run](%s))' \
+            "$marker" "$sha" "$ARTIFACT_URL" "$EINK_ARTIFACT_URL" "$run_url")"
           comment_id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
             --jq ".[] | select(.body | contains(\"${marker}\")) | .id" | head -n 1 || true)"
           if [[ -n "$comment_id" ]]; then
@@ -203,7 +215,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: podcast-player-release
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/*/release/*.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -230,21 +242,35 @@ jobs:
           set -euo pipefail
 
           version="${GITHUB_REF_NAME#v}"
-          debug_apk="$RUNNER_TEMP/podcastplayer-${version}-debug.apk"
-          release_source="$(find apks/podcast-player-release -name '*.apk' -print -quit)"
-          cp apks/podcast-player-debug/app-debug.apk "$debug_apk"
+          files=()
 
-          if [[ "$release_source" == *unsigned* ]]; then
-            release_apk="$RUNNER_TEMP/podcastplayer-${version}-unsigned.apk"
-          else
-            release_apk="$RUNNER_TEMP/podcastplayer-${version}.apk"
-          fi
-          cp "$release_source" "$release_apk"
+          # flavor directory -> file name suffix ("" for the standard build).
+          for flavor in standard eink; do
+            suffix=""
+            [[ "$flavor" == eink ]] && suffix="-eink"
+
+            debug_apk="$RUNNER_TEMP/podcastplayer-${version}${suffix}-debug.apk"
+            cp "apks/podcast-player${suffix}-debug/app-${flavor}-debug.apk" "$debug_apk"
+            files+=("$debug_apk")
+
+            release_source="$(find "apks/podcast-player-release/${flavor}" -name '*.apk' -print -quit)"
+            if [[ -z "$release_source" ]]; then
+              echo "No ${flavor} release APK found" >&2
+              exit 1
+            fi
+            if [[ "$release_source" == *unsigned* ]]; then
+              release_apk="$RUNNER_TEMP/podcastplayer-${version}${suffix}-unsigned.apk"
+            else
+              release_apk="$RUNNER_TEMP/podcastplayer-${version}${suffix}.apk"
+            fi
+            cp "$release_source" "$release_apk"
+            files+=("$release_apk")
+          done
 
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$debug_apk" "$release_apk" --clobber
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$debug_apk" "$release_apk" \
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" \
               --title "Podcast Player $GITHUB_REF_NAME" \
               --generate-notes \
               --verify-tag

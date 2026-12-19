@@ -1,11 +1,14 @@
 package ca.gibert.podcastplayer.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +71,75 @@ private val LightColors = lightColorScheme(
     surfaceContainerHighest = Color(0xFFDFE3EA),
 )
 
+// E Ink: black on white (or white on black) with a few greys, since colours become
+// low-contrast greys on a greyscale panel. Containers are outlined by contrast
+// rather than tint.
+private val EInkLightColors = lightColorScheme(
+    primary = Color.Black,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFE0E0E0),
+    onPrimaryContainer = Color.Black,
+    secondary = Color.Black,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE0E0E0),
+    onSecondaryContainer = Color.Black,
+    tertiary = Color.Black,
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE0E0E0),
+    onTertiaryContainer = Color.Black,
+    error = Color.Black,
+    onError = Color.White,
+    errorContainer = Color(0xFFE0E0E0),
+    onErrorContainer = Color.Black,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFEEEEEE),
+    onSurfaceVariant = Color(0xFF222222),
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color(0xFFF4F4F4),
+    surfaceContainerHigh = Color(0xFFEEEEEE),
+    surfaceContainerHighest = Color(0xFFE0E0E0),
+    outline = Color.Black,
+    outlineVariant = Color(0xFF888888),
+)
+
+private val EInkDarkColors = darkColorScheme(
+    primary = Color.White,
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF333333),
+    onPrimaryContainer = Color.White,
+    secondary = Color.White,
+    onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF333333),
+    onSecondaryContainer = Color.White,
+    tertiary = Color.White,
+    onTertiary = Color.Black,
+    tertiaryContainer = Color(0xFF333333),
+    onTertiaryContainer = Color.White,
+    error = Color.White,
+    onError = Color.Black,
+    errorContainer = Color(0xFF333333),
+    onErrorContainer = Color.White,
+    background = Color.Black,
+    onBackground = Color.White,
+    surface = Color.Black,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF222222),
+    onSurfaceVariant = Color(0xFFDDDDDD),
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color.Black,
+    surfaceContainer = Color(0xFF111111),
+    surfaceContainerHigh = Color(0xFF1A1A1A),
+    surfaceContainerHighest = Color(0xFF333333),
+    outline = Color.White,
+    outlineVariant = Color(0xFF777777),
+)
+
 private val AppTypography = Typography().let { t ->
     t.copy(
         titleLarge = t.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -76,12 +148,23 @@ private val AppTypography = Typography().let { t ->
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PodcastPlayerTheme(mode: ThemeMode, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    if (EInk.enabled) {
+        MaterialTheme(
+            colorScheme = if (dark) EInkDarkColors else EInkLightColors,
+            typography = AppTypography,
+        ) {
+            // No ripples: each frame of one is a partial E Ink refresh that leaves ghosting.
+            CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+        }
+        return
     }
     MaterialTheme(
         colorScheme = if (dark) DarkColors else LightColors,

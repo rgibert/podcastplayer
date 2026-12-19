@@ -48,9 +48,24 @@ Profile → Backup & sync. Both are off until set up.
 Same setup as tvtracker: JDK 17, Android SDK 35.
 
 ```sh
-./gradlew :app:assembleDebug
-./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleDebug              # both flavors
+./gradlew :app:assembleEinkDebug          # E Ink flavor only
+./gradlew :app:testStandardDebugUnitTest
 ```
+
+### E Ink build (Xteink S4 and other E Ink Android readers)
+
+There are two product flavors:
+
+- `standard`: the phone and tablet app (`ca.gibert.podcastplayer`).
+- `eink`: the same app tuned for E Ink Android readers such as the Xteink S4 (Android 11), with ID `ca.gibert.podcastplayer.eink`, so it installs next to the standard build. It has:
+  - a black-and-white theme (light or dark, following the Theme setting);
+  - no artwork tints on headers;
+  - no ripple, slide or colour-fade animations, which cause ghosting and slow partial refreshes on E Ink.
+
+  Everything else is the same as the standard build. Sentry reports carry a `flavor` tag.
+
+The Xteink X4 and X4 Pro aren't Android devices and can't run either APK.
 
 Build-time values are all optional. For each one, the precedence is `-P` Gradle property > environment variable > `local.properties`:
 
@@ -69,7 +84,7 @@ Build-time values are all optional. For each one, the precedence is `-P` Gradle 
 
 ### CI and releases
 
-`.github/workflows/build.yml` runs on every pull request and every push to `main`: unit tests, then a debug build, then lint. Pushing a `v*` tag also builds a release APK and publishes a GitHub release.
+`.github/workflows/build.yml` runs on every pull request and every push to `main`: unit tests, debug APKs for both flavors, and lint. Pushing a `v*` tag also builds release APKs and publishes a GitHub release with the standard and E Ink (`-eink`) APKs.
 
 Repository secrets:
 

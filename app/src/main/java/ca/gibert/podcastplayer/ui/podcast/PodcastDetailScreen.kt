@@ -82,6 +82,7 @@ import ca.gibert.podcastplayer.ui.settings.ChoiceRow
 import ca.gibert.podcastplayer.ui.settings.ClickRow
 import ca.gibert.podcastplayer.ui.settings.SectionTitle
 import ca.gibert.podcastplayer.ui.settings.SwitchRow
+import ca.gibert.podcastplayer.ui.theme.EInk
 import ca.gibert.podcastplayer.ui.youtube.YouTubeChannelDialog
 import ca.gibert.podcastplayer.ui.youtube.message
 import kotlinx.coroutines.launch
@@ -432,7 +433,9 @@ private fun PodcastHeader(podcast: PodcastEntity, episodeCount: Int) {
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = if (expanded) Int.MAX_VALUE else 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.animateContentSize().clickable { expanded = !expanded },
+                modifier = Modifier
+                    .then(if (EInk.enabled) Modifier else Modifier.animateContentSize())
+                    .clickable { expanded = !expanded },
             )
         }
     }
