@@ -76,7 +76,7 @@ import ca.gibert.podcastplayer.ui.settings.AdDetectionScreen
 import ca.gibert.podcastplayer.ui.settings.BackupSyncScreen
 import ca.gibert.podcastplayer.ui.settings.KnownAdsScreen
 import ca.gibert.podcastplayer.ui.settings.SettingsScreen
-import ca.gibert.podcastplayer.ui.theme.EInk
+import ca.gibert.podcastplayer.ui.theme.LocalEInk
 import io.sentry.compose.withSentryObservableEffect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
@@ -325,8 +325,8 @@ fun AppRoot(openEpisodeRequests: StateFlow<Long?>, onEpisodeRequestHandled: () -
                 AnimatedVisibility(
                     visible = playerExpanded,
                     // E Ink can't draw a slide smoothly; the player just appears there.
-                    enter = if (EInk.enabled) EnterTransition.None else slideInVertically { it },
-                    exit = if (EInk.enabled) ExitTransition.None else slideOutVertically { it },
+                    enter = if (LocalEInk.current) EnterTransition.None else slideInVertically { it },
+                    exit = if (LocalEInk.current) ExitTransition.None else slideOutVertically { it },
                 ) {
                     FullPlayer(
                         onCollapse = { playerExpanded = false },

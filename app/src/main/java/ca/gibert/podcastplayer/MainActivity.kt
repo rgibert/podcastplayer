@@ -6,12 +6,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.ui.AppRoot
 import ca.gibert.podcastplayer.ui.common.LocalContainer
+import ca.gibert.podcastplayer.ui.theme.EInk
 import ca.gibert.podcastplayer.ui.theme.PodcastPlayerTheme
+import io.sentry.Sentry
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
@@ -28,7 +31,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle(AppSettings())
             CompositionLocalProvider(LocalContainer provides container) {
-                PodcastPlayerTheme(settings.theme) {
+                val eink = EInk.enabled(settings.display)
+                // Tags Sentry reports, so problems seen only in E Ink mode stand out.
+                LaunchedEffect(eink) { Sentry.setTag("eink", eink.toString()) }
+                PodcastPlayerTheme(settings.theme, eink) {
                     AppRoot(
                         openEpisodeRequests = openEpisode,
                         onEpisodeRequestHandled = { openEpisode.value = null },

@@ -40,6 +40,7 @@ import ca.gibert.podcastplayer.data.settings.AppSettings
 import ca.gibert.podcastplayer.data.settings.AutoDelete
 import ca.gibert.podcastplayer.data.settings.LibraryGridSize
 import ca.gibert.podcastplayer.data.settings.SwipeAction
+import ca.gibert.podcastplayer.data.settings.DisplayMode
 import ca.gibert.podcastplayer.data.settings.ThemeMode
 import ca.gibert.podcastplayer.monitoring.ErrorReports
 import ca.gibert.podcastplayer.sync.SyncProviderType
@@ -48,6 +49,7 @@ import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.common.ScreenScaffold
 import ca.gibert.podcastplayer.ui.player.EffectsEditor
 import ca.gibert.podcastplayer.ui.podcasts.label
+import ca.gibert.podcastplayer.ui.theme.EInk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -163,6 +165,13 @@ fun SettingsScreen(
                     ThemeMode.SYSTEM -> "Follow system"
                 }
             }) { v -> update { it.copy(theme = v) } }
+            ChoiceRow("Screen", s.display, DisplayMode.entries, label = {
+                when (it) {
+                    DisplayMode.AUTO -> if (EInk.thisDevice) "Automatic (E Ink)" else "Automatic (Standard)"
+                    DisplayMode.STANDARD -> "Standard"
+                    DisplayMode.EINK -> "E Ink"
+                }
+            }) { v -> update { it.copy(display = v) } }
             ChoiceRow("Podcast grid size", s.libraryGridSize, LibraryGridSize.entries, label = { it.label }) { v ->
                 update { it.copy(libraryGridSize = v) }
             }

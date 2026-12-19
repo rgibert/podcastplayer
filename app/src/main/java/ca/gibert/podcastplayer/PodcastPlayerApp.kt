@@ -93,8 +93,6 @@ class PodcastPlayerApp : Application(), Configuration.Provider {
                 "${BuildConfig.APPLICATION_ID}@${BuildConfig.APP_VERSION}+${BuildConfig.VERSION_CODE}"
             // Never attach IP addresses, user identifiers, or request bodies.
             options.isSendDefaultPii = false
-            // "standard" or "eink", to tell the E Ink build's reports apart.
-            options.setTag("flavor", BuildConfig.FLAVOR)
             // Drop errors the app can't act on, such as DNS lookup failures.
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ -> IgnoredErrors.filter(event) }
             options.tracesSampleRate = when {

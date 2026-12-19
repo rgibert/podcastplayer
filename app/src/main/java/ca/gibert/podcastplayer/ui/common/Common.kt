@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
-import ca.gibert.podcastplayer.ui.theme.EInk
+import ca.gibert.podcastplayer.ui.theme.LocalEInk
 import ca.gibert.podcastplayer.AppContainer
 import coil.compose.SubcomposeAsyncImage
 import coil.imageLoader
@@ -104,7 +104,7 @@ private fun PlaceholderGlyph(size: Dp) {
 @Composable
 fun rememberArtworkColor(url: String?, fallback: Color = MaterialTheme.colorScheme.surfaceContainerHigh): Color {
     // E Ink panels are greyscale and ghost on colour fades: no artwork tints there.
-    if (EInk.enabled) return MaterialTheme.colorScheme.background
+    if (LocalEInk.current) return MaterialTheme.colorScheme.background
     val context = LocalContext.current
     var color by remember(url) { mutableStateOf(fallback) }
     LaunchedEffect(url) {

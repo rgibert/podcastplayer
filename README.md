@@ -32,6 +32,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 
   Linked episodes get Watch and Comments buttons in episode details, and a comments button in the full player. Comments can be sorted Top or Newest, with replies; `hh:mm:ss` times in them seek the episode. Links can be changed, removed or set back to automatic, and are saved in the backup file with each show's channel.
 - **Theme:** dark-first, with light and follow-system options. Player and podcast headers take their tint from the artwork.
+- **E Ink mode:** for E Ink Android readers such as the Xteink S4. It uses a black-and-white theme and drops artwork tints, ripples and slide/fade animations, which cause ghosting and slow refreshes on E Ink. Profile → Screen sets it to Automatic (on for known E Ink makers: Xteink, Onyx Boox, Bigme and others), Standard or E Ink.
 - **Sentry:** error and performance monitoring, with two separate opt-out toggles in Profile → Privacy.
 
 ## Backup & sync (optional)
@@ -48,24 +49,9 @@ Profile → Backup & sync. Both are off until set up.
 Same setup as tvtracker: JDK 17, Android SDK 35.
 
 ```sh
-./gradlew :app:assembleDebug              # both flavors
-./gradlew :app:assembleEinkDebug          # E Ink flavor only
-./gradlew :app:testStandardDebugUnitTest
+./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest
 ```
-
-### E Ink build (Xteink S4 and other E Ink Android readers)
-
-There are two product flavors:
-
-- `standard`: the phone and tablet app (`ca.gibert.podcastplayer`).
-- `eink`: the same app tuned for E Ink Android readers such as the Xteink S4 (Android 11), with ID `ca.gibert.podcastplayer.eink`, so it installs next to the standard build. It has:
-  - a black-and-white theme (light or dark, following the Theme setting);
-  - no artwork tints on headers;
-  - no ripple, slide or colour-fade animations, which cause ghosting and slow partial refreshes on E Ink.
-
-  Everything else is the same as the standard build. Sentry reports carry a `flavor` tag.
-
-The Xteink X4 and X4 Pro aren't Android devices and can't run either APK.
 
 Build-time values are all optional. For each one, the precedence is `-P` Gradle property > environment variable > `local.properties`:
 
@@ -84,7 +70,7 @@ Build-time values are all optional. For each one, the precedence is `-P` Gradle 
 
 ### CI and releases
 
-`.github/workflows/build.yml` runs on every pull request and every push to `main`: unit tests, debug APKs for both flavors, and lint. Pushing a `v*` tag also builds release APKs and publishes a GitHub release with the standard and E Ink (`-eink`) APKs.
+`.github/workflows/build.yml` runs on every pull request and every push to `main`: unit tests, then a debug build, then lint. Pushing a `v*` tag also builds a release APK and publishes a GitHub release.
 
 Repository secrets:
 

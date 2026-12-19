@@ -150,25 +150,30 @@ private val AppTypography = Typography().let { t ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PodcastPlayerTheme(mode: ThemeMode, content: @Composable () -> Unit) {
+fun PodcastPlayerTheme(mode: ThemeMode, eink: Boolean, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    if (EInk.enabled) {
+    if (eink) {
         MaterialTheme(
             colorScheme = if (dark) EInkDarkColors else EInkLightColors,
             typography = AppTypography,
         ) {
             // No ripples: each frame of one is a partial E Ink refresh that leaves ghosting.
-            CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+            CompositionLocalProvider(
+                LocalEInk provides true,
+                LocalRippleConfiguration provides null,
+                content = content,
+            )
         }
         return
     }
     MaterialTheme(
         colorScheme = if (dark) DarkColors else LightColors,
         typography = AppTypography,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalEInk provides false, content = content)
+    }
 }
