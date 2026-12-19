@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.map
 
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
+/** Screen type. AUTO turns E Ink mode on for known E Ink readers. */
+enum class DisplayMode { AUTO, STANDARD, EINK }
+
 enum class AutoDelete(val afterMs: Long?) {
     OFF(null),
     IMMEDIATELY(0L),
@@ -41,6 +44,7 @@ data class PlaybackEffects(
 
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.DARK,
+    val display: DisplayMode = DisplayMode.AUTO,
     val skipBackSec: Int = 10,
     val skipForwardSec: Int = 45,
     val effects: PlaybackEffects = PlaybackEffects(),
@@ -76,6 +80,7 @@ class SettingsStore(context: Context) {
         store.edit { prefs ->
             val next = transform(prefs.toSettings())
             prefs[THEME] = next.theme.name
+            prefs[DISPLAY] = next.display.name
             prefs[SKIP_BACK] = next.skipBackSec
             prefs[SKIP_FORWARD] = next.skipForwardSec
             prefs[SPEED] = next.effects.speed
@@ -103,6 +108,7 @@ class SettingsStore(context: Context) {
         val d = AppSettings()
         return AppSettings(
             theme = enumOr(this[THEME], d.theme),
+            display = enumOr(this[DISPLAY], d.display),
             skipBackSec = this[SKIP_BACK] ?: d.skipBackSec,
             skipForwardSec = this[SKIP_FORWARD] ?: d.skipForwardSec,
             effects = PlaybackEffects(
@@ -147,6 +153,7 @@ class SettingsStore(context: Context) {
 
     private companion object {
         val THEME = stringPreferencesKey("theme")
+        val DISPLAY = stringPreferencesKey("display")
         val SKIP_BACK = intPreferencesKey("skip_back_sec")
         val SKIP_FORWARD = intPreferencesKey("skip_forward_sec")
         val SPEED = floatPreferencesKey("speed")
