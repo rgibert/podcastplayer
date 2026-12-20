@@ -18,11 +18,14 @@ class EpisodeActions(private val c: AppContainer) {
     }
     fun markUnplayed(ids: List<Long>) = launch { c.podcasts.markUnplayed(ids) }
 
-    /** [played] makes the played swipe toggle, so it marks an already-played episode unplayed. */
-    fun swipe(action: SwipeAction, id: Long, played: Boolean = false) {
+    /**
+     * [played] makes the played swipe toggle, so it marks an already-played episode unplayed.
+     * [queued] does the same for the play-next swipe: an episode already in Up Next is removed.
+     */
+    fun swipe(action: SwipeAction, id: Long, played: Boolean = false, queued: Boolean = false) {
         when (action) {
             SwipeAction.NONE -> Unit
-            SwipeAction.PLAY_NEXT -> playNext(listOf(id))
+            SwipeAction.PLAY_NEXT -> if (queued) removeFromQueue(id) else playNext(listOf(id))
             SwipeAction.PLAY_LAST -> playLast(listOf(id))
             SwipeAction.TOGGLE_PLAYED -> if (played) markUnplayed(listOf(id)) else markPlayed(listOf(id))
             SwipeAction.DOWNLOAD -> download(listOf(id))
