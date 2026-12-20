@@ -32,6 +32,7 @@ Requirements: [`docs/requirements-v1.md`](docs/requirements-v1.md), [`docs/requi
 
   Linked episodes get Watch and Comments buttons in episode details, and a comments button in the full player. Comments can be sorted Top or Newest, with replies; `hh:mm:ss` times in them seek the episode. Links can be changed, removed or set back to automatic, and are saved in the backup file with each show's channel.
 - **Theme:** dark-first, with light and follow-system options. Player and podcast headers take their tint from the artwork.
+- **E Ink mode:** for E Ink Android readers such as the Xteink S4. It uses a black-and-white theme and drops artwork tints, ripples and slide/fade animations, which cause ghosting and slow refreshes on E Ink. Profile → Screen sets it to Automatic (on for known E Ink makers: Xteink, Onyx Boox, Bigme and others), Standard or E Ink.
 - **Sentry:** error and performance monitoring, with two separate opt-out toggles in Profile → Privacy.
 
 ## Backup & sync (optional)

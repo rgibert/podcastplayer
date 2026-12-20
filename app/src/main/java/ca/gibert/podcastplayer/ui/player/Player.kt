@@ -86,6 +86,7 @@ import ca.gibert.podcastplayer.ui.common.Formats
 import ca.gibert.podcastplayer.ui.common.LocalContainer
 import ca.gibert.podcastplayer.ui.episode.EpisodeAdsSection
 import ca.gibert.podcastplayer.ui.episode.ShowNotes
+import ca.gibert.podcastplayer.ui.theme.LocalEInk
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -193,7 +194,10 @@ fun FullPlayer(
     // Tabs are pages of a pager so a horizontal swipe moves between them.
     val pager = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
-    val selectTab: (Int) -> Unit = { scope.launch { pager.animateScrollToPage(it) } }
+    val eink = LocalEInk.current
+    val selectTab: (Int) -> Unit = {
+        scope.launch { if (eink) pager.scrollToPage(it) else pager.animateScrollToPage(it) }
+    }
     var showEffects by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
 
