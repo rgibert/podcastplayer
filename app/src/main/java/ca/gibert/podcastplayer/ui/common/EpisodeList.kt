@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PlaylistAddCheck
+import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.CircularProgressIndicator
@@ -153,7 +154,14 @@ fun EpisodeList(
                     onPlayPause = {
                         if (ctx.playingId == id && ctx.isPlaying) c.player.pause() else c.actions.play(id)
                     },
-                    onSwipe = { action -> c.actions.swipe(action, id, item.episode.playedState == PlayedState.PLAYED) },
+                    onSwipe = { action ->
+                        c.actions.swipe(
+                            action,
+                            id,
+                            played = item.episode.playedState == PlayedState.PLAYED,
+                            queued = id in ctx.queuedIds,
+                        )
+                    },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
@@ -244,6 +252,7 @@ private fun SwipeableEpisodeRow(
                 action,
                 alignEnd = state.dismissDirection == SwipeToDismissBoxValue.EndToStart,
                 played = item.episode.playedState == PlayedState.PLAYED,
+                queued = item.episode.id in ctx.queuedIds,
             )
         },
     ) {
@@ -262,9 +271,11 @@ private fun SwipeableEpisodeRow(
 }
 
 @Composable
-private fun SwipeBackground(action: SwipeAction, alignEnd: Boolean, played: Boolean) {
+private fun SwipeBackground(action: SwipeAction, alignEnd: Boolean, played: Boolean, queued: Boolean) {
     val (label, icon, color) = when (action) {
-        SwipeAction.PLAY_NEXT -> Triple("Play next", Icons.Outlined.VerticalAlignTop, MaterialTheme.colorScheme.primaryContainer)
+        SwipeAction.PLAY_NEXT ->
+            if (queued) Triple("Remove from Up Next", Icons.Outlined.PlaylistRemove, MaterialTheme.colorScheme.errorContainer)
+            else Triple("Play next", Icons.Outlined.VerticalAlignTop, MaterialTheme.colorScheme.primaryContainer)
         SwipeAction.PLAY_LAST -> Triple("Play last", Icons.AutoMirrored.Filled.PlaylistAdd, MaterialTheme.colorScheme.primaryContainer)
         SwipeAction.TOGGLE_PLAYED ->
             if (played) Triple("Mark unplayed", Icons.Outlined.RadioButtonUnchecked, MaterialTheme.colorScheme.secondaryContainer)
