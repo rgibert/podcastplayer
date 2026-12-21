@@ -197,6 +197,14 @@ dependencies {
     implementation(libs.sentry.okhttp)
     implementation(libs.sentry.compose.android)
 
+    constraints {
+        // Media3 and coroutines-guava pull in older versions. Remove this once
+        // they bring in 33.7.2 or newer themselves.
+        implementation(libs.guava) {
+            because("CVE-2026-102554 is fixed in 33.7.2")
+        }
+    }
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
