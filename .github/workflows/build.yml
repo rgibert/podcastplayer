@@ -77,9 +77,10 @@ jobs:
     name: Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      pull-requests: write
+    outputs:
+      # The ID, not the URL: GitHub drops outputs that contain a secret's value,
+      # and a signing secret can match the repository name in the URL.
+      debug-apk-id: ${{ steps.debug-apk.outputs.artifact-id }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -118,32 +119,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Comment test APK on pull request
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          ARTIFACT_URL: ${{ steps.debug-apk.outputs.artifact-url }}
-        run: |
-          set -euo pipefail
-
-          sha="${PR_HEAD_SHA:0:7}"
-          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-
-          # Keep one comment per PR and update it when a new build is uploaded.
-          marker="<!-- podcastplayer-pr-apk -->"
-          body="$(printf '%s\nTest APK for %s: [download the artifact](%s) ([workflow run](%s))' \
-            "$marker" "$sha" "$ARTIFACT_URL" "$run_url")"
-          comment_id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
-            --jq ".[] | select(.body | contains(\"${marker}\")) | .id" | head -n 1 || true)"
-          if [[ -n "$comment_id" ]]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" \
-              -f body="$body" >/dev/null
-          else
-            gh pr comment "$PR_NUMBER" --body "$body" >/dev/null
-          fi
-
   # Release-only tasks (like the Sentry mapping upload) don't run on branch
   # builds, so plan the release build to catch setup errors early.
   release-config:
@@ -168,8 +143,6 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -207,6 +180,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Only the two jobs below can write to the repository. Neither checks out or
+  # runs the project's code.
   publish:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/')
@@ -248,4 +223,40 @@ jobs:
               --title "Podcast Player $GITHUB_REF_NAME" \
               --generate-notes \
               --verify-tag
+          fi
+
+  comment:
+    name: Comment test APK
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment test APK on pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ARTIFACT_ID: ${{ needs.debug.outputs.debug-apk-id }}
+        run: |
+          set -euo pipefail
+
+          sha="${PR_HEAD_SHA:0:7}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          artifact_url="${run_url}/artifacts/${ARTIFACT_ID:?}"
+
+          # Keep one comment per PR and update it when a new build is uploaded.
+          marker="<!-- podcastplayer-pr-apk -->"
+          body="$(printf '%s\nTest APK for %s: [download the artifact](%s) ([workflow run](%s))' \
+            "$marker" "$sha" "$artifact_url" "$run_url")"
+          comment_id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq ".[] | select(.body | contains(\"${marker}\")) | .id" | head -n 1 || true)"
+          if [[ -n "$comment_id" ]]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" \
+              -f body="$body" >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" --body "$body" >/dev/null
           fi
