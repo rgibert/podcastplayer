@@ -162,27 +162,11 @@ fun PodcastDetailScreen(
                             confirmDownloadAll = true
                         },
                     )
-                    podcast?.website?.takeIf { ExternalLinks.isAllowed(it) }?.let { site ->
-                        DropdownMenuItem(
-                            text = { Text("Open website") },
-                            onClick = {
-                                menu = false
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site.trim()))) }
-                            },
-                        )
-                    }
                     DropdownMenuItem(
                         text = { Text("Move to folder…") },
                         onClick = {
                             menu = false
                             showFolders = true
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Unsubscribe") },
-                        onClick = {
-                            menu = false
-                            confirmUnsubscribe = true
                         },
                     )
                 }
@@ -253,6 +237,10 @@ fun PodcastDetailScreen(
                 settings,
                 onEditAutoMarkPlayed = { editAutoMarkPlayed = true },
                 onEditYouTube = { editYouTube = true },
+                onOpenWebsite = podcast?.website?.takeIf { ExternalLinks.isAllowed(it) }?.let { site ->
+                    { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site.trim()))) } }
+                },
+                onUnsubscribe = { confirmUnsubscribe = true },
             ) { updated ->
                 val before = settings.adSkipMode
                 scope.launch {
@@ -370,6 +358,7 @@ fun PodcastDetailScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnsubscribe = false
+                    showSettings = false
                     scope.launch {
                         c.podcasts.unsubscribe(podcastId)
                         onBack()
@@ -448,6 +437,9 @@ private fun PodcastSettingsSheet(
     s: PodcastSettingsEntity,
     onEditAutoMarkPlayed: () -> Unit,
     onEditYouTube: () -> Unit,
+    /** Null when the feed has no website that is safe to open. */
+    onOpenWebsite: (() -> Unit)?,
+    onUnsubscribe: () -> Unit,
     onChange: (PodcastSettingsEntity) -> Unit,
 ) {
     Column(
@@ -547,6 +539,10 @@ private fun PodcastSettingsSheet(
                 ) { Text(if (sort == EpisodeSort.NEWEST_FIRST) "Newest first" else "Oldest first") }
             }
         }
+
+        SectionTitle("Podcast")
+        if (onOpenWebsite != null) ClickRow("Open website", onClick = onOpenWebsite)
+        ClickRow("Unsubscribe", subtitle = "Removes its episodes and downloaded files", onClick = onUnsubscribe)
         Spacer(Modifier.width(1.dp))
     }
 }
