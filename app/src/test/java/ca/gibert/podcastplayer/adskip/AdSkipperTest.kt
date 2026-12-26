@@ -215,4 +215,24 @@ class AdSkipperTest {
         assertFalse(skipper.onPosition(60_100))
         assertNull(skipper.segmentEndAt(60_100))
     }
+
+    @Test
+    fun `a marked ad is jumped once, with the known ad right after it, and undo returns to the tap`() {
+        val marked = ad.copy(id = 20, source = SegmentSource.MANUAL)
+        val next = ad.copy(id = 21, startMs = 121_000, endMs = 150_000)
+        skipper.bind(1, listOf(next), AdSkipMode.AUTO)
+        assertFalse(skipper.onPosition(50_000))
+        skipper.holdAutoSkip(true)
+        // The mark reaches the skipper before the jump: it must not be skipped a second time.
+        skipper.bind(1, listOf(marked, next), AdSkipMode.AUTO)
+        assertFalse(skipper.onPosition(90_000))
+        skipper.skipMarked(marked)
+        skipper.holdAutoSkip(false)
+        assertEquals(listOf(150_000L), seeks)
+        assertNull(skipper.lastSkip.value)
+        skipper.returnTo(1, 90_000)
+        assertFalse(skipper.onPosition(90_000))
+        skipper.returnTo(2, 5_000)
+        assertEquals(listOf(150_000L, 90_000L), seeks)
+    }
 }

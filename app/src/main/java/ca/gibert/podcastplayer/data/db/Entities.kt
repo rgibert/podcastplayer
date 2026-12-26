@@ -331,6 +331,9 @@ enum class SegmentSource {
 
     /** Audio this episode shares with another episode of the same podcast. */
     REPEAT,
+
+    /** Marked by the user with "This is an ad". Added after v13. */
+    MANUAL,
 }
 
 /** A stretch of an episode to skip (or, when [rejected], one the user said isn't an ad). */
@@ -355,6 +358,8 @@ data class EpisodeSegmentEntity(
     val source: SegmentSource,
     val label: String? = null,
     val rejected: Boolean = false,
+    /** A [SegmentSource.MANUAL] ad whose audio is still to be added to the ad catalog. Added in DB v14. */
+    @ColumnInfo(defaultValue = "0") val catalogPending: Boolean = false,
 )
 
 /**

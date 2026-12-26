@@ -16,8 +16,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextDecoration
@@ -32,11 +34,12 @@ import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
 import ca.gibert.podcastplayer.data.db.SegmentSource
 import ca.gibert.podcastplayer.data.feed.Durations
 import ca.gibert.podcastplayer.ui.common.LocalContainer
+import ca.gibert.podcastplayer.ui.player.AdjustAdSheet
 import kotlinx.coroutines.launch
 
 /**
  * The ads found in an episode, with where each came from. Tapping one plays from its start;
- * "Not an ad" / "Restore" toggle whether it is skipped. Shown when the podcast skips ads, the
+ * "Not an ad" / "Restore" toggle whether it is skipped; ones marked by hand can be adjusted or removed. Shown when the podcast skips ads, the
  * episode is downloaded (so it can be checked), or it already has segments.
  */
 @Composable
@@ -106,11 +109,15 @@ fun EpisodeAdsSection(item: EpisodeWithPodcast, onSeek: (Long) -> Unit) {
             }
         }
     }
+    var adjusting by remember(episodeId) { mutableStateOf<EpisodeSegmentEntity?>(null) }
+    adjusting?.let { AdjustAdSheet(it, onSeek = onSeek, onDismiss = { adjusting = null }) }
     Spacer(Modifier.height(4.dp))
     for (segment in segments) {
         SegmentRow(
             segment,
             onClick = { onSeek(segment.startMs) },
+            onAdjust = { adjusting = segment },
+            onRemove = { c.adMarker.remove(segment) },
             onToggle = {
                 scope.launch {
                     if (segment.rejected) c.adSkipRepository.restore(segment.id) else c.adSkipRepository.reject(segment.id)
@@ -121,12 +128,19 @@ fun EpisodeAdsSection(item: EpisodeWithPodcast, onSeek: (Long) -> Unit) {
 }
 
 @Composable
-private fun SegmentRow(segment: EpisodeSegmentEntity, onClick: () -> Unit, onToggle: () -> Unit) {
+private fun SegmentRow(
+    segment: EpisodeSegmentEntity,
+    onClick: () -> Unit,
+    onAdjust: () -> Unit,
+    onRemove: () -> Unit,
+    onToggle: () -> Unit,
+) {
     val length = (segment.endMs - segment.startMs) / 1000
     val source = when (segment.source) {
         SegmentSource.CHAPTER_FEED, SegmentSource.CHAPTER_ID3 -> "Chapter" + (segment.label?.let { ": $it" } ?: "")
         // Matched audio is repeated elsewhere by definition; only chapters need saying.
         SegmentSource.REPEAT -> null
+        SegmentSource.MANUAL -> "Marked by you"
     }
     val faded = if (segment.rejected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface
     Row(
@@ -153,6 +167,11 @@ private fun SegmentRow(segment: EpisodeSegmentEntity, onClick: () -> Unit, onTog
                     maxLines = 1,
                 )
             }
+        }
+        if (segment.source == SegmentSource.MANUAL && !segment.rejected) {
+            TextButton(onClick = onAdjust) { Text("Adjust") }
+            TextButton(onClick = onRemove) { Text("Remove") }
+            return@Row
         }
         TextButton(onClick = onToggle) { Text(if (segment.rejected) "Restore" else "Not an ad") }
     }
