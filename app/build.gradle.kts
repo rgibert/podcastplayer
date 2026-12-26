@@ -203,6 +203,11 @@ dependencies {
         implementation(libs.guava) {
             because("CVE-2026-102554 is fixed in 33.7.2")
         }
+        // Only unit tests use this: Robolectric 4.16 pulls in 1.81. Remove it
+        // once Robolectric brings in 1.87 or newer itself.
+        testImplementation(libs.bouncycastle.bcprov) {
+            because("1.81 has known flaws, including CVE-2026-12860")
+        }
     }
 
     testImplementation(libs.junit)
