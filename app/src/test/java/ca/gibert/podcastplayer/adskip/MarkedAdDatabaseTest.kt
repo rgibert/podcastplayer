@@ -80,6 +80,8 @@ class MarkedAdDatabaseTest {
                 return check()
             } catch (e: AssertionError) {
                 delay(100)
+            } catch (e: NoSuchElementException) {
+                delay(100) // single() on a row that isn't there yet
             }
         }
         check()
