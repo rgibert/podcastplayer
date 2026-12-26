@@ -75,7 +75,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ca.gibert.podcastplayer.data.db.AdSkipMode
+import ca.gibert.podcastplayer.data.db.EpisodeSegmentEntity
 import ca.gibert.podcastplayer.data.db.EpisodeWithPodcast
+import ca.gibert.podcastplayer.data.db.SegmentSource
 import ca.gibert.podcastplayer.data.feed.Durations
 import ca.gibert.podcastplayer.data.feed.EpisodeNumbers
 import ca.gibert.podcastplayer.data.settings.AppSettings
@@ -313,6 +316,7 @@ private fun PlayingPage(
 
         Scrubber(state, item)
         AdSkipBar(item.episode.id)
+        MarkAdBar(state, item)
 
         Row(
             Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -550,6 +554,47 @@ private fun AdSkipBar(episodeId: Long) {
                 c.adSkipper.reject(segment)
             },
         ) { Text("Not an ad") }
+    }
+}
+
+/**
+ * "This is an ad", for an ad that wasn't found, and what the last tap marked, with Undo and
+ * Adjust. Only shown when the podcast skips ads, and not while a known ad plays or was just skipped.
+ */
+@Composable
+private fun MarkAdBar(state: PlayerUiState, item: EpisodeWithPodcast) {
+    val c = LocalContainer.current
+    val episodeId = item.episode.id
+    val mode by remember(item.podcast.id) { c.adSkipRepository.modeForPodcastFlow(item.podcast.id) }
+        .collectAsStateWithLifecycle(AdSkipMode.OFF)
+    val last by c.adMarker.last.collectAsStateWithLifecycle()
+    val active by c.adSkipper.active.collectAsStateWithLifecycle()
+    val lastSkip by c.adSkipper.lastSkip.collectAsStateWithLifecycle()
+    var adjusting by remember(episodeId) { mutableStateOf<EpisodeSegmentEntity?>(null) }
+    adjusting?.let { segment ->
+        AdjustAdSheet(segment, onSeek = { c.player.seekTo(it) }, onDismiss = { adjusting = null })
+    }
+
+    if (mode == AdSkipMode.OFF || !state.hasMedia || state.episodeId != episodeId) return
+    if (active?.episodeId == episodeId || lastSkip?.episodeId == episodeId) return
+    val marked = last?.takeIf { it.segment.episodeId == episodeId }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (marked != null) {
+            val segment = marked.segment
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Marked ${Durations.format((segment.endMs - segment.startMs) / 1000)} ad",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { c.adMarker.undo() }) { Text("Undo") }
+                if (segment.source == SegmentSource.MANUAL) {
+                    TextButton(onClick = { adjusting = segment }) { Text("Adjust") }
+                }
+            }
+        }
+        TextButton(
+            onClick = { c.adMarker.mark(episodeId, state.positionMs, state.durationMs.takeIf { it > 0 }) },
+        ) { Text(if (marked != null) "Still an ad" else "This is an ad") }
     }
 }
 

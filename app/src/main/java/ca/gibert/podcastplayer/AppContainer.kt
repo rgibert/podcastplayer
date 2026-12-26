@@ -2,6 +2,7 @@ package ca.gibert.podcastplayer
 
 import android.content.Context
 import android.util.Xml
+import ca.gibert.podcastplayer.adskip.AdMarker
 import ca.gibert.podcastplayer.adskip.AdSkipRepository
 import ca.gibert.podcastplayer.adskip.AdSkipper
 import ca.gibert.podcastplayer.backup.BackupManager
@@ -170,6 +171,9 @@ class AppContainer(context: Context) {
         rejectSegment = { adSkipRepository.reject(it) },
         log = { io.sentry.Sentry.addBreadcrumb(it, "ad_skip") },
     )
+
+    /** "This is an ad" in the player. */
+    val adMarker = AdMarker(appScope, adSkipRepository, adSkipper)
 
     val mediaItems = MediaItemFactory(db)
     val sleepTimer = SleepTimer(appContext, settings)

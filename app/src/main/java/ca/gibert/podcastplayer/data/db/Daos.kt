@@ -413,6 +413,38 @@ interface AdSkipDao {
     @Insert
     suspend fun insertSegments(segments: List<EpisodeSegmentEntity>)
 
+    @Insert
+    suspend fun insertSegment(segment: EpisodeSegmentEntity): Long
+
+    @Query("UPDATE episode_segments SET startMs = :startMs, endMs = :endMs, catalogPending = :catalogPending WHERE id = :id")
+    suspend fun updateMark(id: Long, startMs: Long, endMs: Long, catalogPending: Boolean)
+
+    /** Marks a hand-marked ad as learned, unless its edges changed in the meantime. */
+    @Query("UPDATE episode_segments SET catalogPending = 0 WHERE id = :id AND startMs = :startMs AND endMs = :endMs")
+    suspend fun markLearned(id: Long, startMs: Long, endMs: Long)
+
+    /** Episodes with hand-marked ads to add to the catalog, and the fingerprint to do it from. */
+    @Query(
+        """
+        SELECT DISTINCT s.episodeId FROM episode_segments s INNER JOIN episode_fingerprints f ON f.episodeId = s.episodeId
+        WHERE s.catalogPending = 1 AND s.rejected = 0 AND f.version = :version
+        """,
+    )
+    suspend fun episodesWithPendingMarks(version: Int): List<Long>
+
+    /**
+     * Marks whose download is gone before it was fingerprinted stay in their episode but are never
+     * learned: ads can sit at other times in a new download.
+     */
+    @Query(
+        """
+        UPDATE episode_segments SET catalogPending = 0 WHERE catalogPending = 1
+            AND episodeId NOT IN (SELECT episodeId FROM downloads WHERE status = 'DONE')
+            AND episodeId NOT IN (SELECT episodeId FROM episode_fingerprints)
+        """,
+    )
+    suspend fun prunePendingMarks()
+
     @Query("UPDATE episode_segments SET rejected = 1 WHERE id = :id")
     suspend fun reject(id: Long)
 

@@ -9,6 +9,9 @@ object SegmentMath {
     /** Ranges closer than this are joined: back-to-back ads become one break. */
     const val JOIN_GAP_MS = 2_000L
 
+    /** See [withoutMarked]. */
+    private const val MARK_SLIVER_MS = 3_000L
+
     fun overlapMs(a: Span, b: Span): Long =
         (minOf(a.endMs, b.endMs) - maxOf(a.startMs, b.startMs)).coerceAtLeast(0)
 
@@ -81,6 +84,18 @@ object SegmentMath {
         val accepted = union(all.filter { !it.rejected }, gapMs)
             .filter { a -> rejected.none { overlapMs(it, a) * 2 >= a.lengthMs } }
         return (rejected + accepted).sortedBy { it.startMs }
+    }
+
+    /**
+     * [incoming] without what [marks], ads marked by hand, already cover. Slivers left at a mark's
+     * edges are dropped: the two finds are the same ad. Rejected spans are kept whole.
+     */
+    fun withoutMarked(incoming: List<Span>, marks: List<Span>): List<Span> = incoming.flatMap { s ->
+        if (s.rejected || marks.none { overlapMs(it, s) > 0 }) {
+            listOf(s)
+        } else {
+            subtract(s, marks).filter { it.lengthMs >= MARK_SLIVER_MS }
+        }
     }
 
     /**

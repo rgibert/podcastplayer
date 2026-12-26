@@ -40,6 +40,7 @@ class AdSkipper(
     private var episodeId: Long? = null
     private var segments: List<EpisodeSegmentEntity> = emptyList()
     private var mode = AdSkipMode.OFF
+    private var held = false
     private val skippedOnce = mutableSetOf<Long>()
     private var seek: ((Long) -> Unit)? = null
     private var clearJob: Job? = null
@@ -138,7 +139,7 @@ class AdSkipper(
         // Only skip an ad that starts playing, not one the user scrubbed into the middle of,
         // and only once, so after Undo (or seeking back) it plays. Ads can overlap (one found
         // by its audio, another by a chapter), so any of those under the play head may qualify.
-        val skippable = if (mode == AdSkipMode.AUTO) {
+        val skippable = if (mode == AdSkipMode.AUTO && !held) {
             segmentsAt(positionMs).firstOrNull { it.id !in skippedOnce && playedInto(it, positionMs) }
         } else {
             null
@@ -167,7 +168,7 @@ class AdSkipper(
             }
             return true
         }
-        if (mode == AdSkipMode.AUTO && loggedNotSkipped.add(seg.id)) {
+        if (mode == AdSkipMode.AUTO && !held && loggedNotSkipped.add(seg.id)) {
             val why = if (seg.id in skippedOnce) "already skipped or undone" else "entered by a seek"
             log(
                 "Ad not skipped ($why): ${seg.source} ${seg.startMs}-${seg.endMs} ms at $positionMs ms, " +
@@ -190,6 +191,25 @@ class AdSkipper(
         skippedOnce += chained
         _active.value = null
         seek?.invoke(end)
+    }
+
+    /** While on, ads play instead of being skipped: one is being marked, or its edges adjusted. */
+    fun holdAutoSkip(on: Boolean) {
+        held = on
+    }
+
+    /** Jumps to the end of the break that [segment], an ad the user just marked, is in. */
+    fun skipMarked(segment: EpisodeSegmentEntity) {
+        if (segment.episodeId != episodeId) return
+        val (end, chained) = breakFrom(segment)
+        skippedOnce += chained
+        _active.value = null
+        seek?.invoke(end)
+    }
+
+    /** Goes back to [positionMs], if [episodeId] is still the one playing. */
+    fun returnTo(episodeId: Long, positionMs: Long) {
+        if (episodeId == this.episodeId) seek?.invoke(positionMs)
     }
 
     /** Goes back to the start of an automatically skipped ad and lets it play. */

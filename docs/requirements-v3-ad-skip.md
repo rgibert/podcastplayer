@@ -44,6 +44,12 @@ There is no SponsorBlock-style shared database for RSS podcasts: SponsorBlock co
 - **AD-12** Skip forward (button, notification, headset, Bluetooth next) and "Skip ad" inside an ad jump to the end of its break.
 - **AD-13** "Not an ad" marks the segment rejected: it is never skipped again, and the same audio found later in other episodes is created rejected. Rejected and accepted segments are never merged.
 
+### 2.4a Marking an ad by hand
+- **AD-19** While an episode of an ad-skipping podcast is loaded and no known ad is playing, the full player shows "This is an ad". A tap marks the ad around the play head (source `MANUAL`) and jumps to its end. Edges are guessed: a known segment within 60 s, else the longest pause in the stored fingerprint within 60 s, else 30 s from the tap.
+- **AD-20** For 60 s after that the player shows "Marked m:ss ad" with Undo (removes it and returns to the tap) and Adjust. "Still an ad", tapped within 30 s of a marked ad's end, makes that ad longer. Tapping inside audio marked "Not an ad" restores it instead.
+- **AD-21** Marks made in a downloaded episode go into the ad catalog 60 s after their last change (or once the episode is fingerprinted, or at the next catch-up), and downloads are searched for them. Parts already in the catalog are left out. Marks made while streaming stay in that episode only.
+- **AD-22** Marked ads can be adjusted or removed later in the episode's Ads section. Audio no longer marked is taken out of the catalog and out of the segments it gave other downloads. "Not an ad" on a marked ad removes the mark without rejecting its audio.
+
 ### 2.5 Seeing what was found
 - **AD-14** The full player marks ad segments (not rejected ones) under the scrubber.
 - **AD-15** Episode details has an "Ads" section, shown when the podcast skips ads or the episode already has segments: how many ads and their total length; whether repeated-audio analysis is running, done, not yet run, or needs a download; and each segment with its times, length and source for chapter ads ("Chapter: <title>"; matched audio has no label). Tapping a segment plays from its start; "Not an ad" / "Restore" toggles it.
@@ -58,7 +64,7 @@ There is no SponsorBlock-style shared database for RSS podcasts: SponsorBlock co
 
 - `podcast_settings.adSkipMode` TEXT NOT NULL DEFAULT 'DEFAULT'
 - `episodes.chaptersUrl` TEXT
-- **episode_segments**: id, episodeId (FK, cascade), startMs, endMs, source (CHAPTER_FEED / CHAPTER_ID3 / REPEAT), label?, rejected
+- **episode_segments**: id, episodeId (FK, cascade), startMs, endMs, source (CHAPTER_FEED / CHAPTER_ID3 / REPEAT / MANUAL), label?, rejected, catalogPending (DB v14)
 - **episode_fingerprints**: episodeId (PK/FK, cascade), podcastId (indexed), version, hashes (BLOB), createdAt
 - **ad_catalog** (DB v9): id, version, hashes (BLOB), lengthMs, rejected, sourcePodcastId?, firstSeenAt, lastSeenAt (indexed), matchCount
 

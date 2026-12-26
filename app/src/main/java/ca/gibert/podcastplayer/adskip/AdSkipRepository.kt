@@ -19,11 +19,13 @@ import ca.gibert.podcastplayer.monitoring.ErrorReports
 import io.sentry.ISpan
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +35,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -55,6 +60,7 @@ class AdSkipRepository(
     private val json: Json,
     private val settings: SettingsStore,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val learnDelayMs: Long = LEARN_DELAY_MS,
 ) {
     private val dao = db.adSkipDao()
 
@@ -82,6 +88,10 @@ class AdSkipRepository(
 
     /** "Not an ad": never skip this segment, and don't skip the same audio in other episodes. */
     suspend fun reject(segmentId: Long) {
+        // An ad the user marked by hand is simply unmarked. Its audio isn't recorded as "not an
+        // ad": a mark with wrong edges can have a real ad in it.
+        val segment = dao.segment(segmentId)
+        if (segment?.source == SegmentSource.MANUAL) return removeMark(segment)
         dao.reject(segmentId)
         updateCatalogFor(segmentId, rejected = true)
     }
@@ -180,6 +190,8 @@ class AdSkipRepository(
         for (podcastId in podcasts) {
             queued += queueAutomatic(dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE))
         }
+        dao.prunePendingMarks()
+        for (episodeId in dao.episodesWithPendingMarks(Fingerprinter.VERSION)) learnMarks(episodeId)
         // Also starts the runner for checks left from before (say, interrupted ones).
         AdAnalysisWorker.kick(context)
         return CheckAllResult(queued, podcasts.size)
@@ -308,7 +320,7 @@ class AdSkipRepository(
 
         // 1. Known ads from the catalog, found in any podcast.
         val fromCatalog = trace.child("ad_check.match_catalog") {
-            matchCatalog(hashes, catalogMinFrames(minFrames), now, isStopped)
+            matchCatalog(hashes, catalogMinFrames(minFrames), now, isStopped = isStopped)
         }
         mine += fromCatalog
 
@@ -350,7 +362,7 @@ class AdSkipRepository(
         storeAllRepeats(theirRepeats + (episodeId to mine))
 
         // 3. New ads go into the catalog: repeats and ad chapters it doesn't know yet.
-        val chapterAds = dao.segments(episodeId).filter { it.source != SegmentSource.REPEAT && !it.rejected }
+        val chapterAds = dao.segments(episodeId).filter { it.source in CHAPTER_SOURCES && !it.rejected }
             .map { it.toSpan() }
         val known = fromCatalog
         val added = mutableListOf<NewAd>()
@@ -362,6 +374,9 @@ class AdSkipRepository(
                     ?.let(added::add)
             }
         }
+
+        // Ads marked by hand before the episode had a fingerprint.
+        learnMarks(episodeId)
 
         // 4. Episodes checked earlier, of any podcast, may contain the new ads too. Their
         // fingerprints are stored, so this needs no decoding.
@@ -409,10 +424,225 @@ class AdSkipRepository(
         }
     }
 
+    // ---- Ads marked by hand ----
+
+    /**
+     * What a tap on "This is an ad" at [tappedMs] did: [segment] was marked, or, with [before]
+     * set, changed from that (made longer, or no longer "not an ad").
+     */
+    data class Marked(val segment: EpisodeSegmentEntity, val before: EpisodeSegmentEntity?, val tappedMs: Long)
+
+    /**
+     * Marks the ad playing at [positionMs]. Its edges are a guess ([AdMarks]). Right after an ad
+     * marked earlier, that one is made longer instead; inside audio marked "Not an ad", that is
+     * undone. Null when the position is in a known ad already.
+     */
+    suspend fun markAd(episodeId: Long, positionMs: Long, durationMs: Long?): Marked? {
+        val segments = dao.segments(episodeId)
+        val here = segments.filter { positionMs >= it.startMs && positionMs < it.endMs }
+        if (here.any { !it.rejected }) return null
+        here.firstOrNull()?.let { rejected ->
+            dao.restore(rejected.id)
+            // Can take a while, and the player is waiting to skip the ad.
+            scope.launch {
+                try {
+                    updateCatalogFor(rejected.id, rejected = false)
+                } catch (e: Exception) {
+                    ErrorReports.handled(e, "ad_mark")
+                }
+            }
+            return Marked(rejected.copy(rejected = false), before = rejected, tappedMs = positionMs)
+        }
+
+        val hashes = dao.fingerprint(episodeId)?.takeIf { it.version == Fingerprinter.VERSION }
+            ?.let { Fingerprinter.fromBytes(it.hashes) }
+        val spans = segments.map { it.toSpan() }
+        val last = segments.filter { it.endMs <= positionMs }.maxByOrNull { it.endMs }
+        if (last != null && last.source == SegmentSource.MANUAL && !last.rejected &&
+            positionMs - last.endMs <= AdMarks.EXTEND_WINDOW_MS
+        ) {
+            val end = AdMarks.guessEnd(positionMs, durationMs, hashes, spans)
+            if (end - last.startMs <= MAX_REPEAT_MS) {
+                adjustMark(last.id, last.startMs, end)
+                Sentry.addBreadcrumb("Marked ad extended to ${last.startMs}-$end ms from $positionMs ms", "ad_mark")
+                return Marked(last.copy(endMs = end), before = last, tappedMs = positionMs)
+            }
+        }
+
+        val span = AdMarks.guess(positionMs, durationMs, hashes, spans)
+        // Only a downloaded file's audio can be learned: a stream's ads can sit at other times.
+        val downloaded = db.episodeDao().getWithPodcast(episodeId)?.isDownloaded == true
+        val segment = EpisodeSegmentEntity(
+            episodeId = episodeId,
+            startMs = span.startMs,
+            endMs = span.endMs,
+            source = SegmentSource.MANUAL,
+            catalogPending = downloaded,
+        )
+        val id = dao.insertSegment(segment)
+        Sentry.addBreadcrumb(
+            "Ad marked: ${span.startMs}-${span.endMs} ms from $positionMs ms, fingerprint=${hashes != null}",
+            "ad_mark",
+        )
+        if (downloaded) {
+            if (hashes == null) request(episodeId, manual = true) else learnLater(episodeId)
+        }
+        return Marked(segment.copy(id = id), before = null, tappedMs = positionMs)
+    }
+
+    /** Puts things back as they were before [marked]. */
+    suspend fun undoMark(marked: Marked) {
+        val before = marked.before
+        when {
+            before == null -> dao.segment(marked.segment.id)?.let { removeMark(it) }
+            before.rejected -> {
+                dao.reject(before.id)
+                updateCatalogFor(before.id, rejected = true)
+            }
+            else -> adjustMark(before.id, before.startMs, before.endMs)
+        }
+    }
+
+    /** Gives an ad marked by hand new edges. What it no longer covers is forgotten everywhere. */
+    suspend fun adjustMark(segmentId: Long, startMs: Long, endMs: Long) {
+        val old = dao.segment(segmentId) ?: return
+        val downloaded = db.episodeDao().getWithPodcast(old.episodeId)?.isDownloaded == true
+        dao.updateMark(segmentId, startMs, endMs, catalogPending = downloaded)
+        if (downloaded) learnLater(old.episodeId)
+        val removed = SegmentMath.subtract(old.toSpan(), listOf(Span(startMs, endMs)))
+        if (removed.isNotEmpty()) scope.launch { forgetReporting(old, removed) }
+    }
+
+    private suspend fun removeMark(segment: EpisodeSegmentEntity) {
+        dao.deleteSegment(segment.id)
+        scope.launch { forgetReporting(segment, listOf(segment.toSpan())) }
+    }
+
+    /** One change to what the catalog knows of hand-marked ads at a time. */
+    private val marksLock = Mutex()
+
+    /** Waits out [learnDelayMs] since the last change to each episode's marks. */
+    private val learnJobs = ConcurrentHashMap<Long, Job>()
+
+    private fun learnLater(episodeId: Long) {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            delay(learnDelayMs)
+            // From here a newer change waits for this to finish instead of cancelling it.
+            learnJobs.remove(episodeId, coroutineContext.job)
+            try {
+                learnMarks(episodeId)
+            } catch (e: Exception) {
+                ErrorReports.handled(e, "ad_mark")
+            }
+        }
+        learnJobs.put(episodeId, job)?.cancel()
+        job.start()
+    }
+
+    /**
+     * Adds the audio of the episode's newly marked ads to the catalog, and looks for it in the
+     * downloads. Does nothing while the marks may still be corrected, or without a fingerprint;
+     * the next check or catch-up does it then.
+     */
+    private suspend fun learnMarks(episodeId: Long): Unit = marksLock.withLock {
+        if (learnJobs.containsKey(episodeId)) return
+        val marks = dao.segmentsFrom(episodeId, SegmentSource.MANUAL).filter { it.catalogPending && !it.rejected }
+        if (marks.isEmpty()) return
+        val fingerprint = dao.fingerprint(episodeId)?.takeIf { it.version == Fingerprinter.VERSION } ?: return
+        val hashes = Fingerprinter.fromBytes(fingerprint.hashes)
+        val minFrames = catalogMinFrames(minFramesFor(fingerprint.podcastId))
+        val now = clock()
+        val added = mutableListOf<NewAd>()
+        for (mark in marks) {
+            val from = Fingerprinter.indexAt(mark.startMs).coerceIn(0, hashes.size)
+            val to = Fingerprinter.indexAt(mark.endMs).coerceIn(from, hashes.size)
+            // Known ads in it need no second entry, and known "not an ad" audio stays that.
+            val known = matchCatalog(hashes.copyOfRange(from, to), minFrames, now, from)
+            for (piece in SegmentMath.subtract(mark.toSpan(), known)) {
+                addToCatalog(hashes, piece, minFrames, rejected = false, podcastId = fingerprint.podcastId, now = now)
+                    ?.let(added::add)
+            }
+            dao.markLearned(mark.id, mark.startMs, mark.endMs)
+        }
+        Sentry.addBreadcrumb("Learned ${added.size} ad(s) from ${marks.size} mark(s)", "ad_mark")
+        // This episode too: the same ad can play again later in it.
+        searchDownloadsFor(added, exclude = -1)
+    }
+
+    private suspend fun forgetReporting(mark: EpisodeSegmentEntity, removed: List<Span>) {
+        try {
+            forget(mark, removed)
+        } catch (e: Exception) {
+            ErrorReports.handled(e, "ad_mark")
+        }
+    }
+
+    /**
+     * Undoes what was learned from the [removed] parts of [mark]: catalog entries cut from this
+     * episode that reach into them are deleted (what is still marked is learned again), and
+     * segments that same audio gave in downloads are cut.
+     */
+    private suspend fun forget(mark: EpisodeSegmentEntity, removed: List<Span>): Unit = marksLock.withLock {
+        val fingerprint = dao.fingerprint(mark.episodeId)?.takeIf { it.version == Fingerprinter.VERSION } ?: return
+        val hashes = Fingerprinter.fromBytes(fingerprint.hashes)
+        val from = Fingerprinter.indexAt(mark.startMs).coerceIn(0, hashes.size)
+        val to = Fingerprinter.indexAt(mark.endMs).coerceIn(from, hashes.size)
+        val slice = hashes.copyOfRange(from, to)
+        val gone = removed.map { Fingerprinter.indexAt(it.startMs) to Fingerprinter.indexAt(it.endMs) }
+
+        // Each entry with the removed parts as indexes into its own hashes.
+        val entries = withContext(Dispatchers.Default) {
+            dao.catalog(Fingerprinter.VERSION).filter { !it.rejected }.mapNotNull { entry ->
+                val ad = Fingerprinter.fromBytes(entry.hashes)
+                val at = AdMarks.indexOf(ad, slice).takeIf { it >= 0 }?.plus(from) ?: return@mapNotNull null
+                val parts = gone.map { (a, b) -> a - at to b - at }.filter { (a, b) -> a < ad.size && b > 0 }
+                if (parts.isEmpty()) null else Triple(entry.id, ad, parts)
+            }
+        }
+        if (entries.isEmpty()) return
+        val cuts = mutableMapOf<Long, List<Span>>()
+        val minFrames = catalogMinFrames(minFramesFor(fingerprint.podcastId))
+        for (episodeId in dao.searchableEpisodes(Fingerprinter.VERSION, exclude = -1)) {
+            val other = dao.fingerprint(episodeId) ?: continue
+            cuts[episodeId] = withContext(Dispatchers.Default) {
+                val index = RepeatMatcher.Index(Fingerprinter.fromBytes(other.hashes))
+                entries.flatMap { (_, ad, parts) ->
+                    RepeatMatcher.find(ad, index, minFrames, ad.size).flatMap { m ->
+                        parts.mapNotNull { (a, b) -> AdMarks.otherSide(m, a, b) }
+                    }
+                }
+            }
+        }
+        db.withTransaction {
+            dao.deleteCatalogEntries(entries.map { it.first })
+            for ((episodeId, spans) in cuts.filterValues { it.isNotEmpty() }) {
+                for (s in dao.segmentsFrom(episodeId, SegmentSource.REPEAT).filter { !it.rejected }) {
+                    val left = SegmentMath.subtract(s.toSpan(), spans)
+                    if (left == listOf(s.toSpan())) continue
+                    dao.deleteSegment(s.id)
+                    dao.insertSegments(
+                        left.filter { it.lengthMs >= MIN_PIECE_MS }
+                            .map { s.copy(id = 0, startMs = it.startMs, endMs = it.endMs) },
+                    )
+                }
+            }
+        }
+        Sentry.addBreadcrumb("Forgot ${entries.size} catalog entries after a mark was changed", "ad_mark")
+    }
+
     // ---- Ad catalog ----
 
-    /** Spans of the episode with [hashes] that match catalog entries; rejected entries give rejected spans. */
-    private suspend fun matchCatalog(hashes: IntArray, minFrames: Int, now: Long, isStopped: () -> Boolean): List<Span> {
+    /**
+     * Spans of the episode with [hashes] that match catalog entries; rejected entries give rejected
+     * spans. For [hashes] cut from an episode, [from] is where they start in it.
+     */
+    private suspend fun matchCatalog(
+        hashes: IntArray,
+        minFrames: Int,
+        now: Long,
+        from: Int = 0,
+        isStopped: () -> Boolean = { false },
+    ): List<Span> {
         val catalog = dao.catalog(Fingerprinter.VERSION)
         if (catalog.isEmpty()) return emptyList()
         val found = mutableListOf<Span>()
@@ -428,7 +658,7 @@ class AdSkipRepository(
                 if (matches.isEmpty()) continue
                 seen += entry.id
                 for (m in matches) {
-                    found += Span(Fingerprinter.timeMs(m.bStart), Fingerprinter.timeMs(m.bEnd), entry.rejected)
+                    found += Span(Fingerprinter.timeMs(from + m.bStart), Fingerprinter.timeMs(from + m.bEnd), entry.rejected)
                 }
             }
         }
@@ -841,7 +1071,9 @@ class AdSkipRepository(
         if (incoming.isEmpty()) return
         db.withTransaction {
             val existing = dao.segmentsFrom(episodeId, SegmentSource.REPEAT).map { it.toSpan() }
-            val combined = SegmentMath.combine(existing, incoming)
+            // What the user marked by hand is already there, with edges that are theirs to change.
+            val marks = dao.segmentsFrom(episodeId, SegmentSource.MANUAL).filter { !it.rejected }.map { it.toSpan() }
+            val combined = SegmentMath.combine(existing, SegmentMath.withoutMarked(incoming, marks))
             dao.deleteSegments(episodeId, SegmentSource.REPEAT)
             dao.insertSegments(
                 combined.map {
@@ -907,6 +1139,14 @@ class AdSkipRepository(
 
         /** Budget for known ads in the backup file (raw fingerprint bytes, before Base64). */
         const val BACKUP_CATALOG_BYTES = 2_000_000L
+
+        /**
+         * How long after an ad is marked by hand its audio goes into the catalog, so a wrong
+         * guess can be put right first.
+         */
+        const val LEARN_DELAY_MS = 60_000L
+
+        private val CHAPTER_SOURCES = setOf(SegmentSource.CHAPTER_FEED, SegmentSource.CHAPTER_ID3)
 
         /** Bits of a cut segment shorter than this are dropped. */
         private const val MIN_PIECE_MS = 1_000L

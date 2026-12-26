@@ -27,7 +27,7 @@ import io.sentry.android.sqlite.SentrySupportSQLiteOpenHelper
         AdCatalogEntity::class,
         AdCheckEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -209,6 +209,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v14: ads marked by hand, waiting to be added to the ad catalog. */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "episode_segments", "catalogPending", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /** Columns from main's v6 and v7, for test databases of the ad-skip branch that skipped them. */
         private fun ensureMainColumns(db: SupportSQLiteDatabase) {
             addColumnIfMissing(db, "episodes", "episodeNumber", "INTEGER")
@@ -253,7 +260,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "podcasts.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                 // Wraps SQLite so Sentry performance traces include DB spans.
                 // It is a no-op when Sentry isn't initialised.
                 .openHelperFactory(
