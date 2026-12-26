@@ -190,8 +190,7 @@ class AdSkipRepository(
         for (podcastId in podcasts) {
             queued += queueAutomatic(dao.downloadedWithoutFingerprint(podcastId, Fingerprinter.VERSION, MAX_QUEUE))
         }
-        dao.prunePendingMarks()
-        for (episodeId in dao.episodesWithPendingMarks(Fingerprinter.VERSION)) learnMarks(episodeId)
+        learnPendingMarks()
         // Also starts the runner for checks left from before (say, interrupted ones).
         AdAnalysisWorker.kick(context)
         return CheckAllResult(queued, podcasts.size)
@@ -567,6 +566,12 @@ class AdSkipRepository(
         Sentry.addBreadcrumb("Learned ${added.size} ad(s) from ${marks.size} mark(s)", "ad_mark")
         // This episode too: the same ad can play again later in it.
         searchDownloadsFor(added, exclude = -1)
+    }
+
+    /** Learns marks left waiting, say because the app was closed before [learnDelayMs] was up. */
+    internal suspend fun learnPendingMarks() {
+        dao.prunePendingMarks()
+        for (episodeId in dao.episodesWithPendingMarks(Fingerprinter.VERSION)) learnMarks(episodeId)
     }
 
     private suspend fun forgetReporting(mark: EpisodeSegmentEntity, removed: List<Span>) {
