@@ -162,13 +162,6 @@ fun PodcastDetailScreen(
                             confirmDownloadAll = true
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text("Move to folder…") },
-                        onClick = {
-                            menu = false
-                            showFolders = true
-                        },
-                    )
                 }
             }
         },
@@ -240,6 +233,7 @@ fun PodcastDetailScreen(
                 onOpenWebsite = podcast?.website?.takeIf { ExternalLinks.isAllowed(it) }?.let { site ->
                     { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site.trim()))) } }
                 },
+                onMoveToFolder = { showFolders = true },
                 onUnsubscribe = { confirmUnsubscribe = true },
             ) { updated ->
                 val before = settings.adSkipMode
@@ -293,6 +287,7 @@ fun PodcastDetailScreen(
             onDismiss = { showFolders = false },
             onNewFolder = {
                 showFolders = false
+                showSettings = false
                 onNewFolder(podcastId)
             },
         )
@@ -439,6 +434,7 @@ private fun PodcastSettingsSheet(
     onEditYouTube: () -> Unit,
     /** Null when the feed has no website that is safe to open. */
     onOpenWebsite: (() -> Unit)?,
+    onMoveToFolder: () -> Unit,
     onUnsubscribe: () -> Unit,
     onChange: (PodcastSettingsEntity) -> Unit,
 ) {
@@ -542,6 +538,7 @@ private fun PodcastSettingsSheet(
 
         SectionTitle("Podcast")
         if (onOpenWebsite != null) ClickRow("Open website", onClick = onOpenWebsite)
+        ClickRow("Move to folder…", onClick = onMoveToFolder)
         ClickRow("Unsubscribe", subtitle = "Removes its episodes and downloaded files", onClick = onUnsubscribe)
         Spacer(Modifier.width(1.dp))
     }
